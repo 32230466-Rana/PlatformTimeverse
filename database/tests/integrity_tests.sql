@@ -1,0 +1,11 @@
+SELECT fails('SELECT register_user(''1@Test'',''$argon2id$x'',''a'',''b'',''UTC'')','23505');
+SELECT fails('SELECT register_user(''1@test'',''$argon2id$x'',''a'',''b'',''UTC'')','23505');
+SELECT fails('SELECT register_user(''x'',''$argon2id$x'',''a'',''b'',''UTC'',''ADMIN'')','42883');
+SELECT fails('SELECT consume(''1'',''VERIFY_EMAIL'')','bad token');
+INSERT INTO account_tokens(user_id,purpose,token_hash,expires_at,created_at) VALUES(fixture(1),'RESET_PASSWORD','expired',now()-interval '1 hour',now()-interval '1 day');
+SELECT fails('SELECT consume(''expired'',''RESET_PASSWORD'')','bad token');
+INSERT INTO refresh_tokens(user_id,session_id,token_hash,expires_at) VALUES(fixture(1),fixture(400),'old',now()+interval '1 day');
+SELECT require(rotate('old','new',now()+interval '1 day'),'rotation');
+SELECT require(NOT rotate('old','reuse',now()+interval '1 day'),'replay');
+SELECT require(NOT EXISTS(SELECT FROM refresh_tokens WHERE revoked_at IS NULL),'revocation');
+SELECT fails('WITH v AS (INSERT INTO cancellation_policy_versions(version,effective_from) VALUES(2,now()+interval ''1 year'') RETURNING id) INSERT INTO cancellation_policies(version_id,min_hours_before,penalty_percentage) SELECT id,0,101 FROM v','23514');

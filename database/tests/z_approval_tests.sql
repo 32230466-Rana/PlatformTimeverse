@@ -1,0 +1,46 @@
+SELECT require((SELECT acceptance_deadline=created_at+interval '12 hours' FROM bookings WHERE id=fixture(100)),'12 hours');
+SELECT require((SELECT acceptance_deadline=start_at FROM bookings WHERE id=fixture(102)),'start cap');
+SELECT fails('SELECT review(fixture(1),fixture(110),fixture(4),5,NULL)','ineligible');
+SELECT fails('SELECT * FROM chat(fixture(1),fixture(112),''late'')','closed');
+SELECT fails('SELECT * FROM category_activity(fixture(1),now())','admin');
+SELECT fails('SELECT reclassify(fixture(1),fixture(31),fixture(21))','active listing');
+SELECT reclassify(fixture(3),fixture(33),fixture(20));
+SELECT reclassify(fixture(3),fixture(33),fixture(21));
+SELECT require((SELECT count(*)=2 FROM category_activity(fixture(10),'-infinity')),'category log');
+SELECT act(fixture(1),fixture(113),'report','missing',NULL,NULL,'NO_SHOW');
+INSERT INTO report_attachments(report_id,storage_key,file_name,mime_type,file_size)
+SELECT id,'test-key','test.png','image/png',12 FROM reports WHERE booking_id=fixture(113) AND reporter_id=fixture(1);
+SELECT fails('SELECT act(fixture(10),fixture(113),''resolve'',''missing'',0)','23502');
+SELECT act(fixture(10),fixture(113),'resolve','verified',0,true);
+SELECT review(fixture(1),fixture(113),fixture(4),5,NULL);
+SELECT require((SELECT a.delete_after=r.resolved_at+interval '720 hours' FROM report_attachments a JOIN reports r ON r.id=a.report_id WHERE storage_key='test-key'),'retention');
+SELECT fails('UPDATE dispute_resolutions SET service_occurred=false','P0001');
+SELECT require((SELECT status='COMPLETED' AND closed_at IS NOT NULL FROM wish_requests WHERE user_id=fixture(5)),'partial 30');
+DO $$
+DECLARE a uuid; b uuid; k uuid; w uuid;
+BEGIN
+ a:=register_user('new@test','$argon2id$fixture','a','b','UTC');
+ INSERT INTO account_tokens(user_id,purpose,token_hash,target_email,expires_at) VALUES(a,'VERIFY_EMAIL','new1','new@test',now()+interval '1 day');
+ PERFORM consume('new1','VERIFY_EMAIL');
+ w:=wish(a,fixture(20),'pool','test',90);
+ PERFORM donate(fixture(5),w,90,fixture(710));
+ k:=book(a,fixture(31),fixture(1),now()+interval '150 hours',fixture(711),w);
+ PERFORM act(fixture(1),k,'accept');
+ SELECT id INTO STRICT b FROM conversations WHERE booking_id=k;
+ PERFORM chat(a,b,'hi');
+ UPDATE wish_requests SET booking_deadline=now()-interval '1 second' WHERE id=w;
+ PERFORM sweep(w);
+ PERFORM require((SELECT closed_at IS NULL FROM wish_requests WHERE id=w),'premature closure');
+ PERFORM fails(format('SELECT book(%L,fixture(31),fixture(1),now()+interval ''154 hours'',fixture(712),%L)',a,w),'wish unavailable');
+ PERFORM act(a,k,'cancel'); PERFORM sweep(w);
+ PERFORM require((SELECT closed_at IS NOT NULL FROM conversations WHERE id=b),'closed conversation');
+ PERFORM require((SELECT balance_minutes=120 FROM wallets WHERE user_id=fixture(5)),'donor restored');
+ k:=book(a,fixture(31),fixture(1),now()+interval '160 hours',fixture(713));
+ PERFORM disable_user(fixture(10),a);
+ PERFORM fails(format('SELECT wish(%L,fixture(20),''a'',''b'',1)',a),'disabled');
+ PERFORM act(fixture(1),k,'reject');
+ PERFORM require((SELECT balance_minutes=120 FROM wallets WHERE user_id=a),'disabled refund');
+ PERFORM set_config('tv.registration_limit','1',true);
+ PERFORM fails('SELECT register_user(''another@test'',''$argon2id$x'',''a'',''b'',''UTC'')','registration limit');
+ PERFORM reconcile();
+END $$;

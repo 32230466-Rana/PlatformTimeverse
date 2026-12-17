@@ -1,0 +1,21 @@
+name: timeverse
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tv_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate .env first}
+      POSTGRES_DB: timeverse
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tv_owner -d timeverse"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+      start_period: 15s
+volumes:
+  pgdata:
+    name: timeverse_pgdata
