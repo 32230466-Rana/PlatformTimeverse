@@ -1,35 +1,86 @@
-import express from 'express'
-import pg from 'pg'
-import {once} from 'node:events'
-const app=express()
-const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:8,idleTimeoutMillis:30000,connectionTimeoutMillis:3000,statement_timeout:4000,options:'-c search_path=pg_catalog,tv'})
-pool.on('error',()=>console.error('Idle PostgreSQL connection lost'))
-async function ready(){
- const {rows:[r]}=await pool.query("select current_database() as db,current_user as usr,has_schema_privilege('tv','USAGE') as access,count(*)::int as tables from pg_catalog.pg_tables where schemaname='tv'")
- if(r.db!=='timeverse'||r.usr!=='tv_runtime'||!r.access||r.tables!==26)throw Error('Unexpected database state')
- return {database:r.db,schema:'tv',tables:r.tables}
+import express from 'express';
+import { once } from 'node:events';
+import { pool } from './db.ts';
+import { register } from './auth/authController.ts';
+
+const app = express();
+
+async function ready() {
+  const {
+    rows: [r],
+  } = await pool.query(
+    "select current_database() as db, current_user as usr, has_schema_privilege('tv','USAGE') as access, count(*)::int as tables from pg_catalog.pg_tables where schemaname='tv'"
+  );
+
+  if (
+    r.db !== 'timeverse' ||
+    r.usr !== 'tv_runtime' ||
+    !r.access ||
+    r.tables !== 26
+  ) {
+    throw Error('Unexpected database state');
+  }
+
+  return { database: r.db, schema: 'tv', tables: r.tables };
 }
-app.disable('x-powered-by')
-app.get('/health/db',async (_req,res)=>{
- try{res.json(await ready())}catch{res.status(503).json({error:'Database unavailable'})}
-})
-const test=process.argv.includes('--test')
-const server=app.listen(test?0:Number(process.env.PORT||3100),'127.0.0.1')
-await once(server,'listening')
-const address=server.address()
-if(!address||typeof address==='string')throw Error('Local bind failed')
-const endpoint='http://127.0.0.1:'+address.port+'/health/db'
-if(test){
- try{
-  const response=await fetch(endpoint)
-  if(!response.ok)throw Error()
-  console.log(await response.json())
-  const result=await pool.query("select has_table_privilege('tv.wallets','UPDATE') as can_write,has_table_privilege('tv.users','SELECT') as can_read")
-  if(result.rows[0].can_write||result.rows[0].can_read)throw Error()
-  console.log('Runtime privilege checks passed')
- }catch{console.error('Database readiness or permission check failed');process.exitCode=1}
- finally{server.close();await pool.end()}
-}else{
- console.log(endpoint)
- for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>server.close(()=>void pool.end()))
+
+app.disable('x-powered-by');
+app.use(express.json());
+
+app.post('/api/auth/register', register);
+app.get('/health/db', async (_req, res) => {
+  try {
+    res.json(await ready());
+  } catch {
+    res.status(503).json({ error: 'Database unavailable' });
+  }
+});
+
+const test = process.argv.includes('--test');
+
+const server = app.listen(
+  test ? 0 : Number(process.env.PORT || 3100),
+  '127.0.0.1'
+);
+
+await once(server, 'listening');
+
+const address = server.address();
+
+if (!address || typeof address === 'string') {
+  throw Error('Local bind failed');
+}
+
+const endpoint = 'http://127.0.0.1:' + address.port + '/health/db';
+
+if (test) {
+  try {
+    const response = await fetch(endpoint);
+
+    if (!response.ok) throw Error();
+
+    console.log(await response.json());
+
+    const result = await pool.query(
+      "select has_table_privilege('tv.wallets','UPDATE') as can_write, has_table_privilege('tv.users','SELECT') as can_read"
+    );
+
+    if (result.rows[0].can_write || result.rows[0].can_read) {
+      throw Error();
+    }
+
+    console.log('Runtime privilege checks passed');
+  } catch {
+    console.error('Database readiness or permission check failed');
+    process.exitCode = 1;
+  } finally {
+    server.close();
+    await pool.end();
+  }
+} else {
+  console.log(endpoint);
+
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, () => server.close(() => void pool.end()));
+  }
 }
