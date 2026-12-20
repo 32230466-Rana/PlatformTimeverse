@@ -8,7 +8,9 @@ if(url.hostname!=='127.0.0.1'||url.port!==port||url.pathname!=='/timeverse'||url
 const config={host:'127.0.0.1',port:Number(port),user:'tv_owner',password:process.env.POSTGRES_PASSWORD,connectionTimeoutMillis:4000}
 const dir=new URL('../database/migrations/',import.meta.url)
 const files=readdirSync(dir).filter(n=>n.endsWith('.sql')).sort()
-if(files.length!==10||files.some((n,i)=>!n.startsWith(String(i+1).padStart(3,'0')+'_'))) fail('Unexpected migration set')
+if(files.length<10||files.some((n,i)=>!n.startsWith(String(i+1).padStart(3,'0')+'_'))) {
+ fail('Unexpected migration set');
+}
 const plans=files.map(name=>{
  const sql=readFileSync(new URL(name,dir),'utf8')
  return {name,sql,hash:createHash('sha256').update(sql).digest('hex')}
@@ -28,34 +30,63 @@ async function run(){
  await db.query("BEGIN; SET LOCAL lock_timeout='10s'; SELECT pg_advisory_xact_lock(261740)")
  const schemas=(await rows("select nspname from pg_namespace where nspname not like 'pg_%' and nspname not in ('public','information_schema')")).map(x=>x.nspname)
  const installed=schemas.includes('tv_meta')
- if(!installed){
+  if(!installed){
   if(schemas.length||(await rows("SELECT FROM pg_class WHERE relnamespace='public'::regnamespace UNION ALL SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace UNION ALL SELECT FROM pg_type WHERE typnamespace='public'::regnamespace")).length) fail('Nonempty database without migration history')
+
   if((await rows("select from pg_roles where rolname='tv_runtime'")).length) fail('Role already exists, inspect ownership')
-  await db.query("CREATE SCHEMA tv_meta; CREATE TABLE tv_meta.migrations(name text primary key, sha256 text not null, applied_at timestamptz not null default clock_timestamp())")
-  for(const x of plans){
-   await db.query(x.sql)
-   await db.query('insert into tv_meta.migrations(name,sha256) values($1,$2)',[x.name,x.hash])
-   console.log('Staged',x.name)
-  }
-  // Generate a SCRAM verifier locally. Never interpolate the runtime password into SQL.
+
+  // Generate a SCRAM verifier locally.
   const {pbkdf2Sync,createHmac}=await import('node:crypto')
   const salt=randomBytes(16), key=pbkdf2Sync(url.password,salt,4096,32,'sha256')
   const h=s=>createHmac('sha256',key).update(s).digest()
   const verifier='SCRAM-SHA-256$4096:'+salt.toString('base64')+'$'+createHash('sha256').update(h('Client Key')).digest('base64')+':'+h('Server Key').toString('base64')
+
+  // Create runtime role before applying migrations.
   await db.query("CREATE ROLE tv_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '"+verifier+"'")
+
+  await db.query("CREATE SCHEMA tv_meta; CREATE TABLE tv_meta.migrations(name text primary key, sha256 text not null, applied_at timestamptz not null default clock_timestamp())")
+
+  for(const x of plans){
+    await db.query(x.sql)
+    await db.query('insert into tv_meta.migrations(name,sha256) values($1,$2)',[x.name,x.hash])
+    console.log('Staged',x.name)
+  }
+
   await db.query("GRANT USAGE ON SCHEMA tv TO tv_runtime; ALTER ROLE tv_runtime IN DATABASE timeverse SET search_path=pg_catalog,tv")
  }else{
   const history=await rows('select * from tv_meta.migrations order by name')
-  if(history.length!==10||plans.some((x,i)=>history[i].name!==x.name||history[i].sha256!==x.hash)) fail('Migration drift or incomplete history')
- }
+
+  if(
+    history.length>plans.length ||
+    history.some((h,i)=>h.name!==plans[i].name||h.sha256!==plans[i].hash)
+  ) {
+    fail('Migration drift or incomplete history')
+  }
+
+  for(const x of plans.slice(history.length)){
+    await db.query(x.sql)
+    await db.query(
+      'insert into tv_meta.migrations(name,sha256) values($1,$2)',
+      [x.name,x.hash]
+    )
+    console.log('Staged',x.name)
+  }
+}
  const actual=(await rows("select tablename from pg_tables where schemaname='tv' order by tablename")).map(x=>x.tablename).sort()
  if(actual.length!==26||actual.join()!=expected.join()) fail('Unexpected tables')
  const counts=Object.fromEntries((await rows("select contype::text as kind,count(*)::int as n from pg_constraint where connamespace='tv'::regnamespace and convalidated group by 1 union all select 'indexes',count(*) from pg_indexes where schemaname='tv' union all select 'triggers',count(*) from pg_trigger where not tgisinternal and tgenabled<>'D' and tgrelid in(select oid from pg_class where relnamespace='tv'::regnamespace) union all select 'functions',count(*) from pg_proc where pronamespace='tv'::regnamespace union all select 'columns',count(*) from information_schema.columns where table_schema='tv'")).map(x=>[x.kind,Number(x.n)]))
- for(const [k,n] of Object.entries({p:26,u:15,f:42,c:41,x:1,indexes:76,functions:28,triggers:31,columns:205})) if(counts[k]!==n) fail('Mismatch '+k)
+ for(const [k,n] of Object.entries({p:26,u:15,f:42,c:41,x:1,indexes:76,functions:31,triggers:31,columns:205})) if(counts[k]!==n) fail('Mismatch '+k)
  const tiers=await rows("select min_hours_before h,penalty_percentage p from tv.cancellation_policies c join tv.cancellation_policy_versions v on c.version_id=v.id where v.version=1 and grace_period_minutes=10 and grace_min_hours_before=24 order by h desc")
  if(tiers.map(t=>t.h+'='+t.p).join()!=='48=10,24=25,12=50,7=75,0=100')fail('Seed mismatch')
  await db.query('COMMIT')
- console.log(installed?'Verified 10, skipped 10':'Committed 10',{tables:actual.length,counts,tiers})
+ console.log(installed?'Verified migrations':'Committed migrations', {
+  migrations: plans.length,
+  tables: actual.length,
+  counts,
+  tiers
+})
 }
-run().catch(e=>{console.error('Migration stopped',e.code||e.message.slice(0,65));process.exitCode=1}).finally(()=>db.end())
-
+run().catch(e=>{
+  console.error('Migration stopped',e.code||e.message.slice(0,65))
+  process.exitCode=1
+}).finally(()=>db.end())
