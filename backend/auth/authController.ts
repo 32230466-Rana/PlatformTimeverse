@@ -3,7 +3,11 @@ import type { Request, Response } from 'express';
 import argon2 from 'argon2';
 import { pool } from '../db.ts';
 import { registerSchema, loginSchema } from './authValidation.ts';
-import { loginUser, refreshUser } from './authService.ts';
+import {
+  loginUser,
+  refreshUser,
+  logoutUser,
+} from './authService.ts';
 
 export async function register(req: Request, res: Response) {
   try {
@@ -136,6 +140,32 @@ export async function refresh(req: Request, res: Response) {
 
     return res.status(500).json({
       error: 'Token refresh failed',
+    });
+  }
+}
+export async function logout(req: Request, res: Response) {
+  try {
+    const refreshToken = req.cookies?.refreshToken;
+
+    if (refreshToken) {
+      await logoutUser(refreshToken);
+    }
+
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/auth',
+    });
+
+    return res.status(200).json({
+      message: 'Logout successful',
+    });
+  } catch (error: any) {
+    console.error('Logout error:', error.message);
+
+    return res.status(500).json({
+      error: 'Logout failed',
     });
   }
 }
