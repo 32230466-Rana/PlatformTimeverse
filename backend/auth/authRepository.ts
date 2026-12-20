@@ -16,3 +16,11 @@ export async function findUserByEmail(email: string): Promise<LoginUser | null> 
 
   return rows[0] ?? null;
 }
+export async function revokeRefreshToken(tokenHash: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    'SELECT tv.logout_session($1) AS revoked',
+    [tokenHash]
+  );
+
+  return rows[0]?.revoked ?? false;
+}

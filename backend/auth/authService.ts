@@ -8,7 +8,8 @@ import {
 } from 'node:crypto';
 
 import { pool } from '../db.ts';
-import { findUserByEmail } from './authRepository.ts';
+import {
+  findUserByEmail, revokeRefreshToken,} from './authRepository.ts';
 
 const ACCESS_TOKEN_LIFETIME = 15 * 60;
 const REFRESH_TOKEN_LIFETIME = 7 * 24 * 60 * 60;
@@ -77,6 +78,7 @@ export async function refreshUser(refreshToken: string) {
   if (!secret) {
     throw new Error('Access token secret is missing');
   }
+  
 
   // Generate a replacement refresh token.
   const newRefreshToken = randomBytes(32).toString('base64url');
@@ -125,4 +127,11 @@ export async function refreshUser(refreshToken: string) {
     accessToken,
     refreshToken: newRefreshToken,
   };
+}
+export async function logoutUser(refreshToken: string) {
+  const tokenHash = createHash('sha256')
+    .update(refreshToken)
+    .digest('hex');
+
+  return revokeRefreshToken(tokenHash);
 }
