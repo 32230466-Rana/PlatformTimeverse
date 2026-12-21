@@ -1,9 +1,16 @@
-import express from 'express';
-import { once } from 'node:events';
-import { pool } from './db.ts';
-import authRoutes from './auth/authRoutes.ts';
-import cookieParser from 'cookie-parser';
-import { authenticateToken, type AuthRequest } from './middleware/authMiddleware.ts';
+import express from "express";
+import { once } from "node:events";
+import { pool } from "./db.ts";
+import authRoutes from "./auth/authRoutes.ts";
+import cookieParser from "cookie-parser";
+import {
+  errorMiddleware,
+  notFoundMiddleware,
+} from "./middleware/errorMiddleware.ts";
+import {
+  authenticateToken,
+  type AuthRequest,
+} from "./middleware/authMiddleware.ts";
 const app = express();
 
 async function ready() {
@@ -14,53 +21,55 @@ async function ready() {
   );
 
   if (
-    r.db !== 'timeverse' ||
-    r.usr !== 'tv_runtime' ||
+    r.db !== "timeverse" ||
+    r.usr !== "tv_runtime" ||
     !r.access ||
     r.tables !== 26
   ) {
-    throw Error('Unexpected database state');
+    throw Error("Unexpected database state");
   }
 
-  return { database: r.db, schema: 'tv', tables: r.tables };
+  return { database: r.db, schema: "tv", tables: r.tables };
 }
 
-app.disable('x-powered-by');
-app.use(express.json());
+app.disable("x-powered-by");
+app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
-app.use('/api/auth', authRoutes);
-app.get('/api/test/protected', authenticateToken, (req, res) => {
+app.use("/api/auth", authRoutes);
+app.get("/api/test/protected", authenticateToken, (req, res) => {
   const authReq = req as AuthRequest;
 
   res.json({
-    message: 'You are authenticated!',
+    message: "You are authenticated!",
     user: authReq.user,
   });
 });
-app.get('/health/db', async (_req, res) => {
+app.get("/health/db", async (_req, res) => {
   try {
     res.json(await ready());
   } catch {
-    res.status(503).json({ error: 'Database unavailable' });
+    res.status(503).json({ error: "Database unavailable" });
   }
 });
-
-const test = process.argv.includes('--test');
+// Keep these two last, after every route: unknown URLs, then all errors.
+app.use(notFoundMiddleware);
+app.use(errorMiddleware);
+const test = process.argv.includes("--test");
 
 const server = app.listen(
   test ? 0 : Number(process.env.PORT || 3100),
-  '127.0.0.1'
+  "127.0.0.1"
 );
 
-await once(server, 'listening');
+await once(server, "listening");
 
 const address = server.address();
 
-if (!address || typeof address === 'string') {
-  throw Error('Local bind failed');
+if (!address || typeof address === "string") {
+  throw Error("Local bind failed");
 }
 
-const endpoint = 'http://127.0.0.1:' + address.port + '/health/db';
+const endpoint = "http://127.0.0.1:" + address.port + "/health/db";
 
 if (test) {
   try {
@@ -78,9 +87,9 @@ if (test) {
       throw Error();
     }
 
-    console.log('Runtime privilege checks passed');
+    console.log("Runtime privilege checks passed");
   } catch {
-    console.error('Database readiness or permission check failed');
+    console.error("Database readiness or permission check failed");
     process.exitCode = 1;
   } finally {
     server.close();
@@ -89,7 +98,7 @@ if (test) {
 } else {
   console.log(endpoint);
 
-  for (const signal of ['SIGTERM', 'SIGINT']) {
+  for (const signal of ["SIGTERM", "SIGINT"]) {
     process.once(signal, () => server.close(() => void pool.end()));
   }
 }
