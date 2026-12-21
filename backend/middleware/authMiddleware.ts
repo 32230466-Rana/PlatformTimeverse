@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
@@ -59,4 +60,26 @@ export function authenticateToken(
       error: 'Invalid or expired access token',
     });
   }
+}
+
+export function authorizeRoles(...allowedRoles: string[]) {
+  return (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ) => {
+    if (!req.user) {
+      return res.status(401).json({
+        error: 'Authentication required',
+      });
+    }
+
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'You do not have permission to access this resource',
+      });
+    }
+
+    next();
+  };
 }

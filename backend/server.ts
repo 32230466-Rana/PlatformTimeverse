@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { pool } from './db.ts';
 import authRoutes from './auth/authRoutes.ts';
 import cookieParser from 'cookie-parser';
-import { authenticateToken, type AuthRequest } from './middleware/authMiddleware.ts';
+
 const app = express();
 
 async function ready() {
@@ -29,14 +29,7 @@ app.disable('x-powered-by');
 app.use(express.json());
 app.use(cookieParser());
 app.use('/api/auth', authRoutes);
-app.get('/api/test/protected', authenticateToken, (req, res) => {
-  const authReq = req as AuthRequest;
 
-  res.json({
-    message: 'You are authenticated!',
-    user: authReq.user,
-  });
-});
 app.get('/health/db', async (_req, res) => {
   try {
     res.json(await ready());
