@@ -1,13 +1,32 @@
 
 import type { Request, Response } from 'express';
 import argon2 from 'argon2';
+
 import { pool } from '../db.ts';
-import { registerSchema, loginSchema } from './authValidation.ts';
+import type { AuthRequest } from '../middleware/authMiddleware.ts';
+import {
+  registerSchema,
+  loginSchema,
+  verifyEmailSchema,
+  resendVerificationSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  changePasswordSchema,
+} from './authValidation.ts';
+
 import {
   loginUser,
   refreshUser,
   logoutUser,
+  sendVerificationEmail,
+  verifyUserEmail,
+  sendPasswordResetEmail,
+  resetUserPassword,
+  changeUserPassword,
+  getCurrentUserProfile,
 } from './authService.ts';
+
+// REGISTER
 
 export async function register(req: Request, res: Response) {
   try {
@@ -26,10 +45,12 @@ export async function register(req: Request, res: Response) {
       type: argon2.argon2id,
     });
 
+    const normalizedEmail = email.toLowerCase();
+
     const { rows } = await pool.query(
       'SELECT tv.register_user($1, $2, $3, $4, $5) AS id',
       [
-        email.toLowerCase(),
+        normalizedEmail,
         passwordHash,
         firstName,
         lastName,
@@ -37,24 +58,38 @@ export async function register(req: Request, res: Response) {
       ]
     );
 
+    // Email delivery failure must not undo account creation.
+    try {
+      await sendVerificationEmail(normalizedEmail);
+    } catch (emailError) {
+      console.error('Verification email delivery failed:', emailError);
+    }
+
     return res.status(201).json({
-      message: 'Account created successfully',
+      message: 'Account created. Please check your email to verify it.',
       userId: rows[0].id,
     });
-  } catch (error: any) {
-    if (error.code === '23505') {
+  } catch (error: unknown) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === '23505'
+    ) {
       return res.status(409).json({
         error: 'An account with this email already exists',
       });
     }
 
-    console.error('Registration error:', error.message);
+    console.error('Registration error:', error);
 
     return res.status(500).json({
       error: 'Registration failed',
     });
   }
 }
+
+// LOGIN
 
 export async function login(req: Request, res: Response) {
   try {
@@ -72,7 +107,7 @@ export async function login(req: Request, res: Response) {
 
     if (!resultUser) {
       return res.status(401).json({
-        error: 'Invalid email or password',
+        error: 'Invalid email or password, or email not verified',
       });
     }
 
@@ -89,14 +124,17 @@ export async function login(req: Request, res: Response) {
       user: resultUser.user,
       accessToken: resultUser.accessToken,
     });
-  } catch (error: any) {
-    console.error('Login error:', error.message);
+  } catch (error: unknown) {
+    console.error('Login error:', error);
 
     return res.status(500).json({
       error: 'Login failed',
     });
   }
 }
+
+// REFRESH TOKEN
+
 export async function refresh(req: Request, res: Response) {
   try {
     const refreshToken = req.cookies?.refreshToken;
@@ -135,14 +173,17 @@ export async function refresh(req: Request, res: Response) {
       user: result.user,
       accessToken: result.accessToken,
     });
-  } catch (error: any) {
-    console.error('Refresh error:', error.message);
+  } catch (error: unknown) {
+    console.error('Refresh error:', error);
 
     return res.status(500).json({
       error: 'Token refresh failed',
     });
   }
 }
+
+// LOGOUT
+
 export async function logout(req: Request, res: Response) {
   try {
     const refreshToken = req.cookies?.refreshToken;
@@ -161,11 +202,208 @@ export async function logout(req: Request, res: Response) {
     return res.status(200).json({
       message: 'Logout successful',
     });
-  } catch (error: any) {
-    console.error('Logout error:', error.message);
+  } catch (error: unknown) {
+    console.error('Logout error:', error);
 
     return res.status(500).json({
       error: 'Logout failed',
+    });
+  }
+}
+
+// VERIFY EMAIL
+
+export async function verifyEmail(req: Request, res: Response) {
+  const result = verifyEmailSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid verification data',
+    });
+  }
+
+  try {
+    const verified = await verifyUserEmail(result.data.token);
+
+    if (!verified) {
+      return res.status(400).json({
+        error: 'Invalid or expired verification link',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Email verified successfully. You can now log in.',
+    });
+  } catch (error: unknown) {
+    console.error('Email verification error:', error);
+
+    return res.status(500).json({
+      error: 'Email verification failed',
+    });
+  }
+}
+
+// RESEND VERIFICATION EMAIL
+
+export async function resendVerification(req: Request, res: Response) {
+  const result = resendVerificationSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid email address',
+    });
+  }
+
+  try {
+    await sendVerificationEmail(result.data.email.toLowerCase());
+
+    return res.status(200).json({
+      message: 'If the account requires verification, an email will be sent.',
+    });
+  } catch (error: unknown) {
+    console.error('Resend verification error:', error);
+
+    return res.status(503).json({
+      error: 'Email delivery is temporarily unavailable. Please try again.',
+    });
+  }
+}
+
+// FORGOT PASSWORD
+
+export async function forgotPassword(req: Request, res: Response) {
+  const result = forgotPasswordSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid email address',
+    });
+  }
+
+  try {
+    await sendPasswordResetEmail(result.data.email.toLowerCase());
+
+    return res.status(200).json({
+      message: 'If an account exists with this email, password reset instructions will be sent.',
+    });
+  } catch (error: unknown) {
+    console.error('Forgot password error:', error);
+
+    return res.status(503).json({
+      error: 'Password reset email delivery is temporarily unavailable.',
+    });
+  }
+}
+
+// RESET PASSWORD
+
+export async function resetPassword(req: Request, res: Response) {
+  const result = resetPasswordSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid password reset data',
+      details: result.error.issues,
+    });
+  }
+
+  try {
+    const reset = await resetUserPassword(
+      result.data.token,
+      result.data.password
+    );
+
+    if (!reset) {
+      return res.status(400).json({
+        error: 'Invalid or expired password reset link',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Password reset successfully. Please log in again.',
+    });
+  } catch (error: unknown) {
+    console.error('Password reset error:', error);
+
+    return res.status(500).json({
+      error: 'Password reset failed',
+    });
+  }
+}
+
+// CHANGE PASSWORD
+
+export async function changePassword(req: AuthRequest, res: Response) {
+  const result = changePasswordSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid password data',
+      details: result.error.issues,
+    });
+  }
+
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        error: 'Authentication required',
+      });
+    }
+
+    const changed = await changeUserPassword(
+      userId,
+      result.data.currentPassword,
+      result.data.newPassword
+    );
+
+    if (!changed) {
+      return res.status(400).json({
+        error: 'Current password is incorrect or password could not be changed',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Password changed successfully. Please log in again.',
+    });
+  } catch (error: unknown) {
+    console.error('Change password error:', error);
+
+    return res.status(500).json({
+      error: 'Password change failed',
+    });
+  }
+}
+
+// CURRENT USER PROFILE
+
+export async function me(req: AuthRequest, res: Response) {
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        error: 'Authentication required',
+      });
+    }
+
+    const user = await getCurrentUserProfile(userId);
+
+    if (!user) {
+      return res.status(404).json({
+        error: 'User not found',
+      });
+    }
+
+    return res.status(200).json({
+      user,
+    });
+  } catch (error: unknown) {
+    console.error('Get profile error:', error);
+
+    return res.status(500).json({
+      error: 'Failed to retrieve user profile',
     });
   }
 }

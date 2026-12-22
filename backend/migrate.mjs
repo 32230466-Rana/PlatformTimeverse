@@ -75,7 +75,7 @@ async function run(){
  const actual=(await rows("select tablename from pg_tables where schemaname='tv' order by tablename")).map(x=>x.tablename).sort()
  if(actual.length!==26||actual.join()!=expected.join()) fail('Unexpected tables')
  const counts=Object.fromEntries((await rows("select contype::text as kind,count(*)::int as n from pg_constraint where connamespace='tv'::regnamespace and convalidated group by 1 union all select 'indexes',count(*) from pg_indexes where schemaname='tv' union all select 'triggers',count(*) from pg_trigger where not tgisinternal and tgenabled<>'D' and tgrelid in(select oid from pg_class where relnamespace='tv'::regnamespace) union all select 'functions',count(*) from pg_proc where pronamespace='tv'::regnamespace union all select 'columns',count(*) from information_schema.columns where table_schema='tv'")).map(x=>[x.kind,Number(x.n)]))
- for(const [k,n] of Object.entries({p:26,u:15,f:42,c:41,x:1,indexes:76,functions:32,triggers:31,columns:205})) if(counts[k]!==n) fail('Mismatch '+k)
+ for(const [k,n] of Object.entries({p:26,u:15,f:42,c:41,x:1,indexes:76,functions:40,triggers:31,columns:205})) if(counts[k]!==n) fail('Mismatch '+k)
  const tiers=await rows("select min_hours_before h,penalty_percentage p from tv.cancellation_policies c join tv.cancellation_policy_versions v on c.version_id=v.id where v.version=1 and grace_period_minutes=10 and grace_min_hours_before=24 order by h desc")
  if(tiers.map(t=>t.h+'='+t.p).join()!=='48=10,24=25,12=50,7=75,0=100')fail('Seed mismatch')
  await db.query('COMMIT')
