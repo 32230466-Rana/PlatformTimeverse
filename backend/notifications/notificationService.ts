@@ -9,43 +9,60 @@ import {
 } from './notificationValidation.ts';
 
 const uuid = z.uuid().toLowerCase();
-type Query = z.input<typeof notificationQuerySchema>;
+type Database = Pick<Pool, 'query'>;
+type QueryValue = string | number | boolean | null;
+type DatabaseRow = { result: unknown };
+type NotificationQuery = z.input<typeof notificationQuerySchema>;
 export type NotificationPage = z.infer<typeof notificationPageSchema>;
 export type UnreadCount = z.infer<typeof unreadCountSchema>;
 export type MarkReadResult = z.infer<typeof markReadResultSchema>;
 export type MarkAllReadResult = z.infer<typeof markAllReadResultSchema>;
 
 export class NotificationService {
-  private readonly pool: Pick<Pool, 'query'>;
+  private readonly pool: Database;
 
-  constructor(pool: Pick<Pool, 'query'>) {
+  constructor(pool: Database) {
     this.pool = pool;
   }
 
-  private async queryOne<T>(schema: z.ZodType<T>, sql: string, values: (string | number | boolean | null)[]) {
-    const { rows } = await this.pool.query<{ result: unknown }>(sql, values);
-    const parsed = schema.safeParse(rows.length === 1 ? rows[0].result : undefined);
+  private async queryOne<Result>(
+    schema: z.ZodType<Result>,
+    sql: string,
+    values: QueryValue[],
+  ): Promise<Result> {
+    const { rows } = await this.pool.query<DatabaseRow>(sql, values);
+    if (rows.length !== 1) {
+      throw new Error('Invalid notification database response');
+    }
+
+    const parsed = schema.safeParse(rows[0].result);
     if (!parsed.success) throw new Error('Invalid notification database response');
     return parsed.data;
   }
 
-  async getNotifications(actorId: string, query: Query = {}): Promise<NotificationPage> {
-    const actor = uuid.parse(actorId);
+  async getNotifications(actorId: string, query: NotificationQuery = {}): Promise<NotificationPage> {
+    const normalizedActorId = uuid.parse(actorId);
     const { limit, cursor, unreadOnly, type } = notificationQuerySchema.parse(query);
 
     // The shared schema checks ordering, unique IDs and the outgoing cursor.
-    const page = notificationPageSchema.refine(({ notifications, nextCursor }) => {
-      if (notifications.length > limit || (nextCursor && notifications.length !== limit)) return false;
-      return notifications.every(item =>
-        (!cursor || item.createdAt + '~' + item.id < cursor) &&
-        (!unreadOnly || item.readAt === null) &&
-        (!type || item.type === type)
-      );
+    const pageSchema = notificationPageSchema.refine(({ notifications, nextCursor }) => {
+      if (notifications.length > limit) return false;
+      if (nextCursor !== null && notifications.length !== limit) return false;
+
+      for (const notification of notifications) {
+        const currentCursor = notification.createdAt + '~' + notification.id;
+        if (cursor && currentCursor >= cursor) return false;
+        if (unreadOnly && notification.readAt !== null) return false;
+        if (type && notification.type !== type) return false;
+      }
+
+      return true;
     });
+
     return this.queryOne(
-      page,
+      pageSchema,
       'SELECT tv.notifications_for($1::uuid, $2::integer, $3::text, $4::boolean, $5::tv.notification_type) AS result',
-      [actor, limit, cursor ?? null, unreadOnly, type ?? null],
+      [normalizedActorId, limit, cursor ?? null, unreadOnly, type ?? null],
     );
   }
 
@@ -58,11 +75,11 @@ export class NotificationService {
   }
 
   async markNotificationRead(actorId: string, notificationId: string): Promise<MarkReadResult> {
-    const id = uuid.parse(notificationId);
+    const requestedNotificationId = uuid.parse(notificationId);
     return this.queryOne(
-      markReadResultSchema.refine(result => result.id === id),
+      markReadResultSchema.refine(result => result.id === requestedNotificationId),
       'SELECT tv.mark_notification_read($1::uuid, $2::uuid) AS result',
-      [uuid.parse(actorId), id],
+      [uuid.parse(actorId), requestedNotificationId],
     );
   }
 

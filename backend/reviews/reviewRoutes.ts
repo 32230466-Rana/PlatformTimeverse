@@ -1,8 +1,10 @@
 import { Router, type RequestHandler } from 'express';
 import type { createReviewController } from './reviewController.ts';
 
+type ReviewController = ReturnType<typeof createReviewController>;
+
 export function createReviewRouter(
-  controller: ReturnType<typeof createReviewController>,
+  controller: ReviewController,
   requireAuth: RequestHandler,
 ) {
   const router = Router();

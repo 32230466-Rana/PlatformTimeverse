@@ -15,7 +15,8 @@ export const evidenceMimeTypeSchema = z.enum([
   'image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm',
 ]);
 
-const extensions: Record<z.infer<typeof evidenceMimeTypeSchema>, string[]> = {
+type EvidenceMimeType = z.infer<typeof evidenceMimeTypeSchema>;
+const extensions: Record<EvidenceMimeType, string[]> = {
   'image/jpeg': ['jpg', 'jpeg'],
   'image/png': ['png'],
   'image/webp': ['webp'],
@@ -25,17 +26,28 @@ const extensions: Record<z.infer<typeof evidenceMimeTypeSchema>, string[]> = {
 
 // Display name only. Allow Unicode letters and digits, with one extension.
 const reservedName = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\./i;
-export const fileNameSchema = z.string().regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u).trim().max(255)
-  .regex(/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_ ()-]*\.[a-zA-Z0-9]+$/u)
-  .refine(name => !name.includes(' .') && !reservedName.test(name), 'Unsafe filename');
+const allowedCharacters = /^[^\p{C}\p{Zl}\p{Zp}]*$/u;
+const allowedFileName = /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_ ()-]*\.[a-zA-Z0-9]+$/u;
+
+export const fileNameSchema = z.string()
+  .regex(allowedCharacters)
+  .trim()
+  .max(255)
+  .regex(allowedFileName)
+  .refine(name => {
+    if (name.includes(' .')) return false;
+    return !reservedName.test(name);
+  }, 'Unsafe filename');
 
 // Compare canonical decimal strings without converting untrusted input to a number.
-function withinLimit(size: string, limit: string) {
-  return size.length < limit.length || (size.length === limit.length && size <= limit);
+function isWithinLimit(size: string, limit: string) {
+  if (size.length < limit.length) return true;
+  if (size.length > limit.length) return false;
+  return size <= limit;
 }
 
 export const fileSizeSchema = z.string().regex(/^[1-9]\d{0,18}$/)
-  .refine(size => withinLimit(size, '9223372036854775807'), 'Size exceeds BIGINT');
+  .refine(size => isWithinLimit(size, '9223372036854775807'), 'Size exceeds BIGINT');
 
 // Supply measured bytes and detected type from the server, never multipart text fields.
 const metadata = z.strictObject({
@@ -44,34 +56,42 @@ const metadata = z.strictObject({
   fileSize: fileSizeSchema,
 });
 
-function matchesExtension(file: Pick<z.infer<typeof metadata>, 'fileName' | 'mimeType'>) {
-  const extension = file.fileName.slice(file.fileName.lastIndexOf('.') + 1).toLowerCase();
+type FileMetadata = z.infer<typeof metadata>;
+type FileHeader = Pick<FileMetadata, 'fileName' | 'mimeType'>;
+
+function matchesExtension(file: FileHeader): boolean {
+  const dotPosition = file.fileName.lastIndexOf('.');
+  const extension = file.fileName.slice(dotPosition + 1).toLowerCase();
   return extensions[file.mimeType].includes(extension);
 }
 
 export const fileHeaderSchema = metadata.omit({ fileSize: true }).refine(matchesExtension);
 
-function validFile(file: z.infer<typeof metadata>) {
-  const limit = file.mimeType.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
-  return matchesExtension(file) && withinLimit(file.fileSize, String(limit));
+function isValidFile(file: FileMetadata): boolean {
+  if (!matchesExtension(file)) return false;
+
+  const isImage = file.mimeType.startsWith('image/');
+  const maximumSize = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+  return isWithinLimit(file.fileSize, String(maximumSize));
 }
 
-export const evidenceUploadSchema = metadata.refine(validFile, 'Invalid extension or file size');
+export const evidenceUploadSchema = metadata.refine(isValidFile, 'Invalid extension or file size');
 
 export const attachmentSchema = metadata.extend({
   id: resultUuid,
   reportId: resultUuid,
   createdAt: timestamp,
-}).refine(validFile, 'Invalid attachment metadata');
+}).refine(isValidFile, 'Invalid attachment metadata');
 
 const cursor = z.string().length(64).refine(value => {
-  const [time, id] = value.split('~');
-  return timestamp.safeParse(time).success && uuid.safeParse(id).success;
+  const [createdAt, attachmentId] = value.split('~');
+  if (!timestamp.safeParse(createdAt).success) return false;
+  return uuid.safeParse(attachmentId).success;
 }, 'Invalid evidence cursor');
 
 export const evidenceCursorSchema = cursor.transform(value => {
-  const [time, id] = value.split('~');
-  return time + '~' + id.toLowerCase();
+  const [createdAt, attachmentId] = value.split('~');
+  return createdAt + '~' + attachmentId.toLowerCase();
 });
 
 export const attachmentPageSchema = z.strictObject({
@@ -79,9 +99,12 @@ export const attachmentPageSchema = z.strictObject({
   nextCursor: cursor.refine(value => resultUuid.safeParse(value.split('~')[1]).success).nullable(),
 });
 
+const numericString = z.string().regex(/^\d+$/).transform(Number);
+const limitSchema = z.union([z.number(), numericString])
+  .pipe(z.number().int().min(1).max(50))
+  .default(20);
+
 export const evidencePaginationSchema = z.strictObject({
-  limit: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
-    .pipe(z.number().int().min(1).max(50))
-    .default(20),
+  limit: limitSchema,
   cursor: evidenceCursorSchema.optional(),
 });

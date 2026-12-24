@@ -16,7 +16,7 @@ import {
   fileHeaderSchema, evidenceUploadSchema, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES,
 } from './evidenceValidation.ts';
 
-const maxRequest = MAX_VIDEO_BYTES + 64 * 1024;
+const maxRequestBytes = MAX_VIDEO_BYTES + 64 * 1024;
 class UploadError extends Error {
   status: number;
   constructor(status = 400) {
@@ -27,7 +27,7 @@ class UploadError extends Error {
 
 function multipart(req: Request) {
   if (!req.is('multipart/form-data')) throw new UploadError(415);
-  if (Number(req.headers['content-length']) > maxRequest) throw new UploadError(413);
+  if (Number(req.headers['content-length']) > maxRequestBytes) throw new UploadError(413);
   try {
     return busboy({
       headers: req.headers, preservePath: true, defParamCharset: 'utf8',
@@ -41,73 +41,77 @@ function multipart(req: Request) {
 
 async function inspect(req: Request, parser: busboy.Busboy, path: string, signal: AbortSignal) {
   // Bound the entire body, including chunked preambles and trailing data.
-  let total = 0;
-  const limit = new Transform({
+  let requestBytes = 0;
+  const requestLimiter = new Transform({
     transform(chunk, _, done) {
-      total += chunk.length;
-      if (total > maxRequest) return done(new UploadError(413));
+      requestBytes += chunk.length;
+      if (requestBytes > maxRequestBytes) return done(new UploadError(413));
       done(null, chunk);
     },
   });
 
-  let invalid = false;
-  const reject = () => { invalid = true; };
+  let invalidMultipart = false;
+  const reject = () => { invalidMultipart = true; };
   parser.on('fieldsLimit', reject).on('filesLimit', reject).on('partsLimit', reject);
 
-  let writing: Promise<void> | undefined;
+  let writePromise: Promise<void> | undefined;
   let writeFailure: unknown;
   let fileName = '';
   let mimeType = '';
-  let size = 0;
-  const prefix = Buffer.alloc(8192);
+  let fileBytes = 0;
+  const signatureBuffer = Buffer.alloc(8192);
   parser.on('file', (name, file, info) => {
     const header = fileHeaderSchema.safeParse({ fileName: info.filename, mimeType: info.mimeType });
-    if (name !== 'file' || !['binary', '7bit', '8bit'].includes(info.encoding) || !header.success) {
-      invalid = true;
+    const isFileField = name === 'file';
+    const supportedEncoding = ['binary', '7bit', '8bit'].includes(info.encoding);
+    if (!isFileField || !supportedEncoding || !header.success) {
+      invalidMultipart = true;
       file.on('error', reject).resume();
-      queueMicrotask(() => limit.destroy(new UploadError()));
+      queueMicrotask(() => requestLimiter.destroy(new UploadError()));
       return;
     }
     fileName = header.data.fileName;
     mimeType = header.data.mimeType;
-    const maximum = mimeType.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
-    const measure = new Transform({
+    const maximumFileBytes = mimeType.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+    const fileSizeLimiter = new Transform({
       transform(chunk: Buffer, _, done) {
-        if (size + chunk.length > maximum) return done(new UploadError(413));
-        if (size < prefix.length) chunk.copy(prefix, size);
-        size += chunk.length;
+        const nextSize = fileBytes + chunk.length;
+        if (nextSize > maximumFileBytes) return done(new UploadError(413));
+        if (fileBytes < signatureBuffer.length) chunk.copy(signatureBuffer, fileBytes);
+        fileBytes = nextSize;
         done(null, chunk);
       },
     });
     const output = createWriteStream(path, { flags: 'wx', mode: 0o600 });
-    writing = pipeline(file, measure, output, { signal }).catch(error => {
+    writePromise = pipeline(file, fileSizeLimiter, output, { signal }).catch(error => {
       writeFailure = error;
       parser.destroy(error);
-      limit.destroy(error);
+      requestLimiter.destroy(error);
     });
   });
 
   // Keep the HTTP socket outside pipeline so invalid bodies can receive a safe error.
-  const parsing = pipeline(limit, parser, { signal });
-  req.pipe(limit);
+  const parsePromise = pipeline(requestLimiter, parser, { signal });
+  req.pipe(requestLimiter);
   let parseFailure: unknown;
   try {
-    await parsing;
+    await parsePromise;
   } catch (error) {
     parseFailure = error;
   } finally {
-    req.unpipe(limit);
-    await writing;
+    req.unpipe(requestLimiter);
+    await writePromise;
   }
   if (parseFailure instanceof UploadError) throw parseFailure;
   if (writeFailure instanceof UploadError) throw writeFailure;
   if (writeFailure instanceof Error && 'code' in writeFailure) throw writeFailure;
   if (writeFailure) throw new UploadError();
-  if (parseFailure || invalid || !writing || !size) throw new UploadError();
+  if (parseFailure || invalidMultipart) throw new UploadError();
+  if (!writePromise || fileBytes === 0) throw new UploadError();
 
-  const detected = await fileTypeFromBuffer(prefix.subarray(0, size)).catch(() => undefined);
+  const detected = await fileTypeFromBuffer(signatureBuffer.subarray(0, fileBytes)).catch(() => undefined);
   if (detected?.mime !== mimeType) throw new UploadError(415);
-  const metadata = evidenceUploadSchema.safeParse({ fileName, mimeType, fileSize: String(size) });
+  const metadata = evidenceUploadSchema.safeParse({ fileName, mimeType, fileSize: String(fileBytes) });
   if (!metadata.success) throw new UploadError();
   return metadata.data;
 }
@@ -136,9 +140,9 @@ export function createEvidenceUpload(
       throw new Error('Invalid upload limit');
     }
   }
-  let running = 0;
-  let windowEnd = 0;
-  const attempts = new Map<string, number>();
+  let activeUploads = 0;
+  let rateLimitWindowEnd = 0;
+  const attemptsByActor = new Map<string, number>();
 
   return async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
@@ -149,34 +153,38 @@ export function createEvidenceUpload(
     res.once('close', stop);
     let directory: string | undefined;
     let timer: NodeJS.Timeout | undefined;
-    let admitted = false;
-    let handedOff = false;
+    let slotAcquired = false;
+    let passedToController = false;
     const release = () => {
-      if (admitted) running--;
-      admitted = false;
+      if (slotAcquired) activeUploads--;
+      slotAcquired = false;
     };
     try {
       const identity = identitySchema.safeParse(await resolveIdentity(req));
       if (!identity.success) throw new UploadError(401);
       const input = reportRequest.safeParse({ params: req.params, query: req.query, body: req.body });
       if (!input.success) throw new UploadError();
-      const actor = identity.data.id;
-      if (Date.now() >= windowEnd) {
-        attempts.clear();
-        windowEnd = Date.now() + 60_000;
+      const actorId = identity.data.id;
+      if (Date.now() >= rateLimitWindowEnd) {
+        attemptsByActor.clear();
+        rateLimitWindowEnd = Date.now() + 60_000;
       }
-      const count = attempts.get(actor) ?? 0;
-      if (running >= maxConcurrent || count >= maxPerMinute) throw new UploadError(429);
-      attempts.set(actor, count + 1);
-      running++;
-      admitted = true;
+      const actorAttempts = attemptsByActor.get(actorId) ?? 0;
+      if (activeUploads >= maxConcurrent) throw new UploadError(429);
+      if (actorAttempts >= maxPerMinute) throw new UploadError(429);
+      attemptsByActor.set(actorId, actorAttempts + 1);
+      activeUploads++;
+      slotAcquired = true;
       timer = setTimeout(() => {
         stop();
         if (!res.destroyed && !res.headersSent) {
           res.set('Connection', 'close').status(408).json({ error: 'Upload timed out' });
         }
       }, timeoutMs);
-      await untilAborted(service.authorizeEvidenceUpload(actor, input.data.params.reportId), abort.signal);
+      await untilAborted(
+        service.authorizeEvidenceUpload(actorId, input.data.params.reportId),
+        abort.signal,
+      );
       abort.signal.throwIfAborted();
       if (res.destroyed || req.aborted) return;
       const parser = multipart(req);
@@ -191,14 +199,17 @@ export function createEvidenceUpload(
         throw new UploadError(503);
       }
       abort.signal.throwIfAborted();
-      if (verdict !== 'clean') throw new UploadError(verdict === 'infected' ? 422 : 503);
+      if (verdict === 'infected') throw new UploadError(422);
+      if (verdict !== 'clean') throw new UploadError(503);
       const stream = (await open(path, 'r')).createReadStream();
-      const owned = directory;
-      stream.once('close', () => void cleanup(owned));
+
+      // The stream now owns temporary file cleanup.
+      const uploadDirectory = directory;
+      stream.once('close', () => void cleanup(uploadDirectory));
       directory = undefined;
       const discard = () => { stream.destroy(); };
       if (res.destroyed || abort.signal.aborted) return discard();
-      handedOff = true;
+      passedToController = true;
       res.once('close', release);
       res.once('finish', release);
       res.once('close', discard);
@@ -217,7 +228,7 @@ export function createEvidenceUpload(
       }
     } finally {
       clearTimeout(timer);
-      if (!handedOff) release();
+      if (!passedToController) release();
       req.off('aborted', stop);
       res.off('close', stop);
     }

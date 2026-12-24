@@ -11,11 +11,28 @@ import {
 
 const identitySchema = z.object({ id: z.uuid(), role: z.enum(['USER', 'ADMIN']) });
 export type ChatIdentity = z.infer<typeof identitySchema>;
+type SessionIdentity = ChatIdentity | null;
+
 // The resolver must read verified session state only.
 export type ResolveChatIdentity = (req: Request) =>
-  ChatIdentity | null | Promise<ChatIdentity | null>;
+  SessionIdentity | Promise<SessionIdentity>;
 
-type Chat = Pick<ChatService, keyof ChatService>;
+type ChatServiceMethods = Pick<ChatService,
+  | 'getConversations'
+  | 'getConversationDetails'
+  | 'getConversationForBooking'
+  | 'getMessages'
+  | 'sendMessage'
+  | 'markMessagesRead'
+  | 'getDisputeMessages'
+>;
+
+type HandlerOptions = {
+  adminOnly?: boolean;
+  status?: number;
+};
+
+type ChatAction<Input> = (actorId: string, input: Input) => Promise<unknown>;
 
 /**
  * Pending SQL error contract: wrappers retain tv.chat's P0001 private/closed
@@ -25,38 +42,47 @@ type Chat = Pick<ChatService, keyof ChatService>;
  * SQL must recheck administrator status, dispute state and audit access.
  */
 function handleChatError(res: Response, error: unknown) {
-  if (error && typeof error === 'object' && 'code' in error) {
-    if (error.code === 'P0002') {
-      return res.status(404).json({ error: 'Chat resource not found' });
-    }
-    if (error.code === 'P0001' && 'message' in error) {
-      switch (error.message) {
-        case 'private':
-          return res.status(404).json({ error: 'Chat resource not found' });
-        case 'disabled':
-        case 'unauthorized':
-        case 'admin':
-          return res.status(403).json({ error: 'Access denied' });
-        case 'closed':
-          return res.status(409).json({ error: 'Conversation is closed' });
-        case 'invalid cursor':
-          return res.status(400).json({ error: 'Invalid chat cursor' });
-      }
-    }
+  const failure = { error: 'Chat request failed' };
+  const notFound = { error: 'Chat resource not found' };
+
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return res.status(500).json(failure);
   }
-  return res.status(500).json({ error: 'Chat request failed' });
+
+  if (error.code === 'P0002') {
+    return res.status(404).json(notFound);
+  }
+  if (error.code !== 'P0001' || !('message' in error)) {
+    return res.status(500).json(failure);
+  }
+
+  const message = error.message;
+  if (message === 'private') {
+    return res.status(404).json(notFound);
+  }
+  if (message === 'disabled' || message === 'unauthorized' || message === 'admin') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  if (message === 'closed') {
+    return res.status(409).json({ error: 'Conversation is closed' });
+  }
+  if (message === 'invalid cursor') {
+    return res.status(400).json({ error: 'Invalid chat cursor' });
+  }
+  return res.status(500).json(failure);
 }
 
-export function createChatController(service: Chat, resolveIdentity: ResolveChatIdentity) {
-  function authenticated<T>(
-    schema: z.ZodType<T>,
-    run: (actorId: string, input: T) => Promise<unknown>,
-    options: { adminOnly?: boolean; status?: number } = {},
+export function createChatController(service: ChatServiceMethods, resolveIdentity: ResolveChatIdentity) {
+  function authenticated<Input>(
+    schema: z.ZodType<Input>,
+    action: ChatAction<Input>,
+    options: HandlerOptions = {},
   ) {
     return async (req: Request, res: Response) => {
       let identity;
       try {
-        identity = identitySchema.safeParse(await resolveIdentity(req));
+        const session = await resolveIdentity(req);
+        identity = identitySchema.safeParse(session);
       } catch {
         return res.status(500).json({ error: 'Unable to verify identity' });
       }
@@ -67,11 +93,16 @@ export function createChatController(service: Chat, resolveIdentity: ResolveChat
         return res.status(403).json({ error: 'Access denied' });
       }
       try {
-        const input = schema.safeParse({ params: req.params, query: req.query, body: req.body });
+        const input = schema.safeParse({
+          params: req.params,
+          query: req.query,
+          body: req.body,
+        });
         if (!input.success) {
           return res.status(400).json({ error: 'Invalid chat request' });
         }
-        const result = await run(identity.data.id, input.data);
+        const actorId = identity.data.id;
+        const result = await action(actorId, input.data);
         return res.status(options.status ?? 200).json(result);
       } catch (error) {
         return handleChatError(res, error);
@@ -82,32 +113,32 @@ export function createChatController(service: Chat, resolveIdentity: ResolveChat
   return {
     getConversations: authenticated(
       z.object({ query: chatPaginationSchema }),
-      (actor, { query }) => service.getConversations(actor, query),
+      (actorId, { query }) => service.getConversations(actorId, query),
     ),
     getConversationDetails: authenticated(
       z.object({ params: conversationParamsSchema }),
-      (actor, { params }) => service.getConversationDetails(actor, params.conversationId),
+      (actorId, { params }) => service.getConversationDetails(actorId, params.conversationId),
     ),
     getConversationForBooking: authenticated(
       z.object({ params: bookingParamsSchema }),
-      (actor, { params }) => service.getConversationForBooking(actor, params.bookingId),
+      (actorId, { params }) => service.getConversationForBooking(actorId, params.bookingId),
     ),
     getMessages: authenticated(
       z.object({ params: conversationParamsSchema, query: chatPaginationSchema }),
-      (actor, { params, query }) => service.getMessages(actor, params.conversationId, query),
+      (actorId, { params, query }) => service.getMessages(actorId, params.conversationId, query),
     ),
     sendMessage: authenticated(
       z.object({ params: conversationParamsSchema, body: sendMessageSchema }),
-      (actor, { params, body }) => service.sendMessage(actor, params.conversationId, body),
+      (actorId, { params, body }) => service.sendMessage(actorId, params.conversationId, body),
       { status: 201 },
     ),
     markMessagesRead: authenticated(
       z.object({ params: conversationParamsSchema, body: markMessagesReadSchema }),
-      (actor, { params, body }) => service.markMessagesRead(actor, params.conversationId, body),
+      (actorId, { params, body }) => service.markMessagesRead(actorId, params.conversationId, body),
     ),
     getDisputeMessages: authenticated(
       z.object({ params: bookingParamsSchema, query: chatPaginationSchema }),
-      (actor, { params, query }) => service.getDisputeMessages(actor, params.bookingId, query),
+      (actorId, { params, query }) => service.getDisputeMessages(actorId, params.bookingId, query),
       { adminOnly: true },
     ),
   };

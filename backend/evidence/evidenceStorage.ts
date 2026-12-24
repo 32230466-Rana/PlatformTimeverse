@@ -50,7 +50,8 @@ export function createEvidenceStorage(adapter: PrivateStorageAdapter): EvidenceS
       checkKey(key);
       await adapter.deleteIfPresent(key);
       // A missing object is success. An uncertain storage result must fail.
-      if (await adapter.exists(key) !== false) {
+      const stillExists = await adapter.exists(key);
+      if (stillExists !== false) {
         throw new Error('Evidence deletion not confirmed');
       }
     },

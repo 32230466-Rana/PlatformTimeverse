@@ -7,25 +7,38 @@ import {
   notificationReadBodySchema,
 } from './notificationValidation.ts';
 
-type Notifications = Pick<NotificationService, keyof NotificationService>;
+type NotificationServiceMethods = Pick<NotificationService,
+  | 'getNotifications'
+  | 'getUnreadCount'
+  | 'markNotificationRead'
+  | 'markAllNotificationsRead'
+>;
+type NotificationAction<Input> = (actorId: string, input: Input) => Promise<unknown>;
+
 type ActorId = string | null | undefined;
 // Supply req.user?.id from verified authentication, including for administrators.
 export type ResolveNotificationActor = (req: Request) => ActorId | Promise<ActorId>;
 type HttpErrorConstructor = new (status: number, code: string, message: string) => Error;
 type SharedHttp = {
   HttpError: HttpErrorConstructor;
-  parseInput<T extends z.ZodType>(schema: T, input: unknown): z.output<T>;
+  parseInput<Schema extends z.ZodType>(schema: Schema, input: unknown): z.output<Schema>;
   mapPgError(error: unknown): Error | undefined;
 };
 
-const actorId = z.uuid().toLowerCase();
-const empty = z.strictObject({});
-const request = z.object({ params: empty, query: empty, body: notificationReadBodySchema });
-const listRequest = request.extend({ query: notificationQuerySchema });
-const readRequest = request.extend({ params: notificationParamsSchema });
+const connectionErrorCodes = ['53300', '57P01', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'];
+
+const actorIdSchema = z.uuid().toLowerCase();
+const emptyObjectSchema = z.strictObject({});
+const requestSchema = z.object({
+  params: emptyObjectSchema,
+  query: emptyObjectSchema,
+  body: notificationReadBodySchema,
+});
+const listRequestSchema = requestSchema.extend({ query: notificationQuerySchema });
+const readRequestSchema = requestSchema.extend({ params: notificationParamsSchema });
 
 export function createNotificationController(
-  service: Notifications,
+  service: NotificationServiceMethods,
   resolveActor: ResolveNotificationActor,
   http?: SharedHttp | HttpErrorConstructor,
 ) {
@@ -42,12 +55,19 @@ export function createNotificationController(
   }
 
   function serviceError(res: Response, error: unknown) {
-    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-    if (code === 'P0001' && error && typeof error === 'object' && 'message' in error) {
-      if (error.message === 'disabled') return fail(res, 403, 'ACCOUNT_DISABLED', 'Access denied');
-      if (error.message === 'invalid cursor') return fail(res, 400, 'INVALID_CURSOR', 'Invalid cursor');
+    const databaseError = typeof error === 'object' && error !== null ? error : undefined;
+    const code = databaseError && 'code' in databaseError ? databaseError.code : undefined;
+
+    if (code === 'P0001' && databaseError && 'message' in databaseError) {
+      if (databaseError.message === 'disabled') {
+        return fail(res, 403, 'ACCOUNT_DISABLED', 'Access denied');
+      }
+      if (databaseError.message === 'invalid cursor') {
+        return fail(res, 400, 'INVALID_CURSOR', 'Invalid cursor');
+      }
       return internal(res);
     }
+
     if (shared) {
       const mapped = shared.mapPgError(error);
       if (mapped) throw mapped;
@@ -64,39 +84,53 @@ export function createNotificationController(
       error.message === 'timeout exceeded when trying to connect' ||
       error.message === 'Connection terminated unexpectedly'
     );
-    if (disconnected || (typeof code === 'string' && (/^08[0-9A-Z]{3}$/.test(code) ||
-        ['53300', '57P01', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'].includes(code)))) {
+    let connectionFailure = false;
+    if (typeof code === 'string') {
+      const connectionSqlState = /^08[0-9A-Z]{3}$/.test(code);
+      connectionFailure = connectionSqlState || connectionErrorCodes.includes(code);
+    }
+    if (disconnected || connectionFailure) {
       return fail(res, 503, 'DATABASE_UNAVAILABLE', 'Service temporarily unavailable');
     }
     return internal(res);
   }
 
-  function authenticated<T>(schema: z.ZodType<T>, run: (actor: string, input: T) => Promise<unknown>) {
+  function authenticated<Input>(
+    schema: z.ZodType<Input>,
+    action: NotificationAction<Input>,
+  ) {
     return async (req: Request, res: Response) => {
       res.set('Cache-Control', 'private, no-store');
       let actor;
       try {
-        actor = actorId.safeParse(await resolveActor(req));
+        const sessionActorId = await resolveActor(req);
+        actor = actorIdSchema.safeParse(sessionActorId);
       } catch {
         return internal(res);
       }
       if (!actor.success) return fail(res, 401, 'UNAUTHORIZED', 'Authentication required');
       // express.json skips unsupported media types, leaving req.body undefined.
-      const hasBody = Number(req.headers?.['content-length']) > 0 || req.headers?.['transfer-encoding'] !== undefined;
-      if (hasBody && (!req.is('application/json') || req.body === undefined)) {
-        return fail(res, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Expected an empty request or JSON');
+      const contentLength = Number(req.headers?.['content-length']);
+      const hasTransferEncoding = req.headers?.['transfer-encoding'] !== undefined;
+      const hasBody = contentLength > 0 || hasTransferEncoding;
+      if (hasBody) {
+        const isJson = req.is('application/json');
+        if (!isJson || req.body === undefined) {
+          return fail(res, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Expected an empty request or JSON');
+        }
       }
-      const raw = { params: req.params, query: req.query, body: req.body };
-      let input: T;
+
+      const requestData = { params: req.params, query: req.query, body: req.body };
+      let input: Input;
       if (shared) {
-        input = shared.parseInput(schema, raw);
+        input = shared.parseInput(schema, requestData);
       } else {
-        const parsed = schema.safeParse(raw);
+        const parsed = schema.safeParse(requestData);
         if (!parsed.success) return fail(res, 400, 'VALIDATION_ERROR', 'Invalid request data');
         input = parsed.data;
       }
       try {
-        const result = await run(actor.data, input);
+        const result = await action(actor.data, input);
         return res.status(200).json(result);
       } catch (error) {
         return serviceError(res, error);
@@ -105,11 +139,13 @@ export function createNotificationController(
   }
 
   return {
-    getNotifications: authenticated(listRequest, (actor, { query }) =>
-      service.getNotifications(actor, query)),
-    getUnreadCount: authenticated(request, actor => service.getUnreadCount(actor)),
-    markNotificationRead: authenticated(readRequest, (actor, { params }) =>
-      service.markNotificationRead(actor, params.notificationId)),
-    markAllNotificationsRead: authenticated(request, actor => service.markAllNotificationsRead(actor)),
+    getNotifications: authenticated(listRequestSchema, (actorId, { query }) =>
+      service.getNotifications(actorId, query)),
+    getUnreadCount: authenticated(requestSchema, actorId =>
+      service.getUnreadCount(actorId)),
+    markNotificationRead: authenticated(readRequestSchema, (actorId, { params }) =>
+      service.markNotificationRead(actorId, params.notificationId)),
+    markAllNotificationsRead: authenticated(requestSchema, actorId =>
+      service.markAllNotificationsRead(actorId)),
   };
 }

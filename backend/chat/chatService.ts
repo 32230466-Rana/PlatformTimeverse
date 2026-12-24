@@ -12,9 +12,14 @@ import {
   sendMessageSchema,
 } from './chatValidation.ts';
 
+type Database = Pick<Pool, 'query'>;
+type QueryValue = string | number | null;
+type DatabaseRow = { result: unknown };
+
 type Pagination = z.infer<typeof chatPaginationSchema>;
-type SendInput = z.infer<typeof sendMessageSchema>;
-type ReadInput = z.infer<typeof markMessagesReadSchema>;
+type SendMessageInput = z.infer<typeof sendMessageSchema>;
+type MarkMessagesReadInput = z.infer<typeof markMessagesReadSchema>;
+
 export type Conversation = z.infer<typeof conversationSchema>;
 export type ConversationPage = z.infer<typeof conversationPageSchema>;
 export type Message = z.infer<typeof messageSchema>;
@@ -23,19 +28,30 @@ export type DisputeMessagePage = z.infer<typeof disputeMessagePageSchema>;
 export type ReadReceipt = z.infer<typeof readReceiptSchema>;
 
 // Fixed-width UTC timestamps and canonical UUIDs sort like the PostgreSQL tuple.
-function validPage(items: (Message | Conversation)[], next: string | null, page: Pagination) {
-  if (items.length > page.limit) return false;
-  const ids = new Set<string>();
-  let boundary = page.cursor?.toLowerCase();
+function isValidPage(
+  items: (Message | Conversation)[],
+  nextCursor: string | null,
+  pagination: Pagination,
+): boolean {
+  if (items.length > pagination.limit) return false;
+
+  const seenIds = new Set<string>();
+  let previousCursor = pagination.cursor?.toLowerCase();
+
   for (const item of items) {
-    const id = item.id.toLowerCase();
-    if (ids.has(id)) return false;
-    ids.add(id);
-    const key = item.createdAt.toLowerCase() + '~' + id;
-    if (boundary && key >= boundary) return false;
-    boundary = key;
+    const itemId = item.id.toLowerCase();
+    if (seenIds.has(itemId)) return false;
+    seenIds.add(itemId);
+
+    // The first item must also follow the requested cursor in descending order.
+    const currentCursor = item.createdAt.toLowerCase() + '~' + itemId;
+    if (previousCursor && currentCursor >= previousCursor) return false;
+    previousCursor = currentCursor;
   }
-  return next === null || (items.length > 0 && next.toLowerCase() === boundary);
+
+  if (nextCursor === null) return true;
+  if (items.length === 0) return false;
+  return nextCursor.toLowerCase() === previousCursor;
 }
 
 /**
@@ -51,37 +67,40 @@ function validPage(items: (Message | Conversation)[], next: string | null, page:
  * P0001 "invalid cursor". Neither history nor investigation sets read_at.
  */
 export class ChatService {
-  private readonly pool: Pick<Pool, 'query'>;
+  private readonly pool: Database;
 
-  constructor(pool: Pick<Pool, 'query'>) {
+  constructor(pool: Database) {
     this.pool = pool;
   }
 
-  private async queryOne<T>(
-    schema: z.ZodType<T>,
+  private async queryOne<Result>(
+    schema: z.ZodType<Result>,
     sql: string,
-    values: (string | number | null)[],
-  ): Promise<T> {
-    const { rows } = await this.pool.query<{ result: unknown }>(sql, values);
-    if (rows.length !== 1 || rows[0]?.result == null) {
+    values: QueryValue[],
+  ): Promise<Result> {
+    const { rows } = await this.pool.query<DatabaseRow>(sql, values);
+    const result = rows[0]?.result;
+    if (rows.length !== 1 || result == null) {
       throw new Error('Expected one non-null result from the chat function');
     }
-    return schema.parse(rows[0].result);
+    return schema.parse(result);
   }
 
   /** Include closed threads. Count unread incoming messages only. */
   getConversations(actorId: string, page: Pagination): Promise<ConversationPage> {
-    const params = chatPaginationSchema.parse(page);
+    const pagination = chatPaginationSchema.parse(page);
     return this.queryOne(
-      conversationPageSchema.refine(p => validPage(p.conversations, p.nextCursor, params)),
+      conversationPageSchema.refine(result =>
+        isValidPage(result.conversations, result.nextCursor, pagination)
+      ),
       'SELECT tv.conversations_for($1::uuid, $2::integer, $3::text) AS result',
-      [actorId, params.limit, params.cursor ?? null],
+      [actorId, pagination.limit, pagination.cursor ?? null],
     );
   }
 
   getConversationDetails(actorId: string, conversationId: string): Promise<Conversation> {
     return this.queryOne(
-      conversationSchema.refine(c => c.id === conversationId.toLowerCase()),
+      conversationSchema.refine(conversation => conversation.id === conversationId.toLowerCase()),
       'SELECT tv.conversation_details($1::uuid, $2::uuid) AS result',
       [actorId, conversationId],
     );
@@ -90,7 +109,7 @@ export class ChatService {
   /** Resolve the existing booking thread without creating one. */
   getConversationForBooking(actorId: string, bookingId: string): Promise<Conversation> {
     return this.queryOne(
-      conversationSchema.refine(c => c.bookingId === bookingId.toLowerCase()),
+      conversationSchema.refine(conversation => conversation.bookingId === bookingId.toLowerCase()),
       'SELECT tv.conversation_for_booking($1::uuid, $2::uuid) AS result',
       [actorId, bookingId],
     );
@@ -98,21 +117,31 @@ export class ChatService {
 
   /** Participant history remains readable after closure. */
   getMessages(actorId: string, conversationId: string, page: Pagination): Promise<MessagePage> {
-    const params = chatPaginationSchema.parse(page);
+    const pagination = chatPaginationSchema.parse(page);
     return this.queryOne(
-      messagePageSchema.refine(p => validPage(p.messages, p.nextCursor, params)
-        && p.messages.every(m => m.conversationId === conversationId.toLowerCase())),
+      messagePageSchema.refine(result => {
+        if (!isValidPage(result.messages, result.nextCursor, pagination)) return false;
+
+        const expectedConversationId = conversationId.toLowerCase();
+        for (const message of result.messages) {
+          if (message.conversationId !== expectedConversationId) return false;
+        }
+        return true;
+      }),
       'SELECT tv.messages_for($1::uuid, $2::uuid, $3::integer, $4::text) AS result',
-      [actorId, conversationId, params.limit, params.cursor ?? null],
+      [actorId, conversationId, pagination.limit, pagination.cursor ?? null],
     );
   }
 
   /** Reuse tv.chat's send rules and return the exact inserted row, never a history page. */
-  sendMessage(actorId: string, conversationId: string, input: SendInput): Promise<Message> {
+  sendMessage(actorId: string, conversationId: string, input: SendMessageInput): Promise<Message> {
     const { content } = sendMessageSchema.parse(input);
     return this.queryOne(
-      messageSchema.refine(m => m.conversationId === conversationId.toLowerCase()
-        && m.senderId === actorId.toLowerCase() && m.content === content),
+      messageSchema.refine(message => {
+        if (message.conversationId !== conversationId.toLowerCase()) return false;
+        if (message.senderId !== actorId.toLowerCase()) return false;
+        return message.content === content;
+      }),
       'SELECT tv.send_message($1::uuid, $2::uuid, $3::text) AS result',
       [actorId, conversationId, content],
     );
@@ -120,10 +149,12 @@ export class ChatService {
 
   /** Verify the boundary belongs to this thread. Stamp only unread incoming
    * rows through that tuple inclusive, using server time. Replays may update zero. */
-  markMessagesRead(actorId: string, conversationId: string, input: ReadInput): Promise<ReadReceipt> {
+  markMessagesRead(actorId: string, conversationId: string, input: MarkMessagesReadInput): Promise<ReadReceipt> {
     return this.queryOne(
-      readReceiptSchema.refine(r => r.conversationId === conversationId.toLowerCase()
-        && r.throughMessageId === input.throughMessageId.toLowerCase()),
+      readReceiptSchema.refine(receipt => {
+        if (receipt.conversationId !== conversationId.toLowerCase()) return false;
+        return receipt.throughMessageId === input.throughMessageId.toLowerCase();
+      }),
       'SELECT tv.mark_messages_read($1::uuid, $2::uuid, $3::uuid) AS result',
       [actorId, conversationId, input.throughMessageId],
     );
@@ -132,12 +163,14 @@ export class ChatService {
   /** SQL resolves the booking thread and audits each nonparticipant ADMIN
    * investigation. Require an active administrator and DISPUTED booking. */
   getDisputeMessages(actorId: string, bookingId: string, page: Pagination): Promise<DisputeMessagePage> {
-    const params = chatPaginationSchema.parse(page);
+    const pagination = chatPaginationSchema.parse(page);
     return this.queryOne(
-      disputeMessagePageSchema.refine(p => p.bookingId === bookingId.toLowerCase()
-        && validPage(p.messages, p.nextCursor, params)),
+      disputeMessagePageSchema.refine(result => {
+        if (result.bookingId !== bookingId.toLowerCase()) return false;
+        return isValidPage(result.messages, result.nextCursor, pagination);
+      }),
       'SELECT tv.dispute_messages($1::uuid, $2::uuid, $3::integer, $4::text) AS result',
-      [actorId, bookingId, params.limit, params.cursor ?? null],
+      [actorId, bookingId, pagination.limit, pagination.cursor ?? null],
     );
   }
 }

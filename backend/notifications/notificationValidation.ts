@@ -17,58 +17,75 @@ export const notificationTypeSchema = z.enum([
 
 // Preserve all six UTC fractional digits without converting through Date.
 const cursor = z.string().length(64).refine(value => {
-  const [time, id] = value.split('~');
-  return timestamp.safeParse(time).success && uuid.safeParse(id).success;
+  const [createdAt, notificationId] = value.split('~');
+  if (!timestamp.safeParse(createdAt).success) return false;
+  return uuid.safeParse(notificationId).success;
 }, 'Invalid notification cursor');
 
 export const notificationCursorSchema = cursor.transform(value => {
-  const [time, id] = value.split('~');
-  return time + '~' + id.toLowerCase();
+  const [createdAt, notificationId] = value.split('~');
+  return createdAt + '~' + notificationId.toLowerCase();
 });
 
+const numericString = z.string().regex(/^\d+$/).transform(Number);
+const limitSchema = z.union([z.number(), numericString])
+  .pipe(z.number().int().min(1).max(50))
+  .default(20);
+
+const booleanString = z.enum(['true', 'false']).transform(value => value === 'true');
+const unreadOnlySchema = z.union([z.boolean(), booleanString]).default(false);
+
 export const notificationQuerySchema = z.strictObject({
-  limit: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
-    .pipe(z.number().int().min(1).max(50))
-    .default(20),
+  limit: limitSchema,
   cursor: notificationCursorSchema.optional(),
-  unreadOnly: z.union([z.boolean(), z.enum(['true', 'false']).transform(value => value === 'true')])
-    .default(false),
+  unreadOnly: unreadOnlySchema,
   type: notificationTypeSchema.optional(),
 });
 
-const text = z.string().regex(/\S/).refine(value => !value.includes('\0'));
+const notificationText = z.string().regex(/\S/).refine(value => !value.includes('\0'));
 
 export const notificationSchema = z.strictObject({
   id: resultId,
   type: notificationTypeSchema,
-  title: text.max(150),
-  message: text,
+  title: notificationText.max(150),
+  message: notificationText,
   bookingId: resultId.nullable(),
   wishId: resultId.nullable(),
   readAt: timestamp.nullable(),
   createdAt: timestamp,
-}).refine(item => item.readAt === null || item.readAt >= item.createdAt,
-  'Read timestamp precedes creation');
+}).refine(notification => {
+  if (notification.readAt === null) return true;
+  return notification.readAt >= notification.createdAt;
+}, 'Read timestamp precedes creation');
 
 export const notificationPageSchema = z.strictObject({
   notifications: z.array(notificationSchema).max(50),
   nextCursor: cursor.nullable(),
 }).refine(({ notifications, nextCursor }) => {
-  const seen = new Set<string>();
-  let previous: string | undefined;
-  for (const item of notifications) {
-    const key = item.createdAt + '~' + item.id;
-    if (seen.has(item.id) || (previous && key >= previous)) return false;
-    seen.add(item.id);
-    previous = key;
+  const seenIds = new Set<string>();
+  let previousCursor: string | undefined;
+
+  for (const notification of notifications) {
+    if (seenIds.has(notification.id)) return false;
+    seenIds.add(notification.id);
+
+    const currentCursor = notification.createdAt + '~' + notification.id;
+    if (previousCursor && currentCursor >= previousCursor) return false;
+    previousCursor = currentCursor;
   }
-  return nextCursor === null || nextCursor === previous;
+
+  if (nextCursor === null) return true;
+  return nextCursor === previousCursor;
 }, 'Invalid notification page order or cursor');
 
 // PostgreSQL COUNT returns BIGINT. Keep canonical decimal strings end to end.
-const count = z.string().regex(/^(0|[1-9]\d{0,18})$/)
-  .refine(value => value.length < 19 || value <= '9223372036854775807');
+const maxBigint = '9223372036854775807';
+const countSchema = z.string().regex(/^(0|[1-9]\d{0,18})$/)
+  .refine(value => {
+    if (value.length < maxBigint.length) return true;
+    return value <= maxBigint;
+  });
 
-export const unreadCountSchema = z.strictObject({ unreadCount: count });
+export const unreadCountSchema = z.strictObject({ unreadCount: countSchema });
 export const markReadResultSchema = z.strictObject({ id: resultId, readAt: timestamp });
-export const markAllReadResultSchema = z.strictObject({ updatedCount: count });
+export const markAllReadResultSchema = z.strictObject({ updatedCount: countSchema });

@@ -9,10 +9,12 @@ const messages = {
   QUERY_FAILED: 'Evidence request failed',
 };
 
-export class EvidenceError extends Error {
-  readonly code: keyof typeof messages;
+type EvidenceErrorCode = keyof typeof messages;
 
-  constructor(code: keyof typeof messages) {
+export class EvidenceError extends Error {
+  readonly code: EvidenceErrorCode;
+
+  constructor(code: EvidenceErrorCode) {
     super(messages[code]);
     this.code = code;
   }

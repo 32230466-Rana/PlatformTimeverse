@@ -4,46 +4,62 @@ import {
   bookingParamsSchema,
   reviewPaginationSchema,
   reviewSchema,
+  userIdSchema,
   userParamsSchema,
 } from './reviewValidation.ts';
 
 const submission = reviewSchema.strict();
 const pagination = reviewPaginationSchema.strict();
 
-type Reviews = Pick<ReviewService,
+type ReviewServiceMethods = Pick<ReviewService,
   'submitReview' | 'getReceivedReviews' | 'getSubmittedReviews' | 'getReviewSummary'
 >;
 
+type ActorId = string | null;
+type AuthenticatedHandler = (
+  req: Request,
+  res: Response,
+  actorId: string,
+) => Promise<Response>;
+
 // Return only the verified session's UUID, or null when unauthenticated.
-export type ResolveActorId = (req: Request) => string | null | Promise<string | null>;
+export type ResolveActorId = (req: Request) => ActorId | Promise<ActorId>;
 
 function handleReviewError(res: Response, error: unknown) {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    if (error.code === '23505' && 'constraint' in error &&
-        error.constraint === 'reviews_booking_id_reviewer_id_key') {
-      return res.status(409).json({ error: 'Review already submitted' });
+  const failure = { error: 'Review request failed' };
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return res.status(500).json(failure);
+  }
+
+  if (
+    error.code === '23505' &&
+    'constraint' in error &&
+    error.constraint === 'reviews_booking_id_reviewer_id_key'
+  ) {
+    return res.status(409).json({ error: 'Review already submitted' });
+  }
+
+  if (error.code === 'P0001' && 'message' in error) {
+    if (error.message === 'invalid cursor') {
+      return res.status(400).json({ error: 'Invalid review cursor' });
     }
-    if (error.code === 'P0001' && 'message' in error) {
-      if (error.message === 'invalid cursor') {
-        return res.status(400).json({ error: 'Invalid review cursor' });
-      }
-      if (error.message === 'ineligible') {
-        return res.status(409).json({ error: 'Booking is not eligible for review' });
-      }
-      if (error.message === 'disabled' || error.message === 'unauthorized') {
-        return res.status(403).json({ error: 'Access denied' });
-      }
+    if (error.message === 'ineligible') {
+      return res.status(409).json({ error: 'Booking is not eligible for review' });
+    }
+    if (error.message === 'disabled' || error.message === 'unauthorized') {
+      return res.status(403).json({ error: 'Access denied' });
     }
   }
-  return res.status(500).json({ error: 'Review request failed' });
+  return res.status(500).json(failure);
 }
 
-export function createReviewController(service: Reviews, resolveActorId: ResolveActorId) {
-  function authenticated(handler: (req: Request, res: Response, actorId: string) => Promise<Response>) {
+export function createReviewController(service: ReviewServiceMethods, resolveActorId: ResolveActorId) {
+  function authenticated(handler: AuthenticatedHandler) {
     return async (req: Request, res: Response) => {
       let identity;
       try {
-        identity = userParamsSchema.shape.userId.safeParse(await resolveActorId(req));
+        const actorId = await resolveActorId(req);
+        identity = userIdSchema.safeParse(actorId);
       } catch {
         return res.status(500).json({ error: 'Unable to verify identity' });
       }
@@ -84,7 +100,8 @@ export function createReviewController(service: Reviews, resolveActorId: Resolve
       if (!page.success) {
         return res.status(400).json({ error: 'Invalid pagination' });
       }
-      return res.status(200).json(await service.getSubmittedReviews(actorId, page.data));
+      const reviews = await service.getSubmittedReviews(actorId, page.data);
+      return res.status(200).json(reviews);
     }),
 
     getReviewSummary: authenticated(async (req, res, actorId) => {
@@ -92,7 +109,8 @@ export function createReviewController(service: Reviews, resolveActorId: Resolve
       if (!params.success) {
         return res.status(400).json({ error: 'Invalid user ID' });
       }
-      return res.status(200).json(await service.getReviewSummary(actorId, params.data.userId));
+      const summary = await service.getReviewSummary(actorId, params.data.userId);
+      return res.status(200).json(summary);
     }),
   };
 }

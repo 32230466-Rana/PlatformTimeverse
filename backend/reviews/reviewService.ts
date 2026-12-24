@@ -8,6 +8,10 @@ import {
   type reviewSchema,
 } from './reviewValidation.ts';
 
+type Database = Pick<Pool, 'query'>;
+type QueryValue = string | number | null;
+type DatabaseRow = { result: unknown };
+
 type ReviewInput = z.infer<typeof reviewSchema>;
 type Pagination = z.infer<typeof reviewPaginationSchema>;
 
@@ -31,18 +35,18 @@ export type ReviewSummary = z.infer<typeof reviewSummarySchema>;
  * If SQL rejects a cursor, raise P0001 with the exact message "invalid cursor".
  */
 export class ReviewService {
-  private readonly pool: Pick<Pool, 'query'>;
+  private readonly pool: Database;
 
-  constructor(pool: Pick<Pool, 'query'>) {
+  constructor(pool: Database) {
     this.pool = pool;
   }
 
-  private async queryOne<T>(
-    schema: z.ZodType<T>,
+  private async queryOne<Result>(
+    schema: z.ZodType<Result>,
     sql: string,
-    values: (string | number | null)[],
-  ): Promise<T> {
-    const { rows } = await this.pool.query<{ result: unknown }>(sql, values);
+    values: QueryValue[],
+  ): Promise<Result> {
+    const { rows } = await this.pool.query<DatabaseRow>(sql, values);
     const result = rows[0]?.result;
     if (rows.length !== 1 || result == null) {
       throw new Error('Expected one non-null result from the review function');

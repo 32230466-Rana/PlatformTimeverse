@@ -6,7 +6,10 @@ const timestamp = z.iso.datetime({ precision: 6 });
 export const conversationParamsSchema = z.strictObject({ conversationId: uuid });
 export const bookingParamsSchema = z.strictObject({ bookingId: uuid });
 
-const messageContent = z.string().min(1).max(4000).regex(/\S/)
+const messageContent = z.string()
+  .min(1)
+  .max(4000)
+  .regex(/\S/)
   .refine(value => !value.includes('\0'), 'Message cannot contain a null character');
 
 export const sendMessageSchema = z.strictObject({
@@ -19,14 +22,18 @@ export const markMessagesReadSchema = z.strictObject({
 
 // Preserve PostgreSQL microseconds in the same UTC timestamp~UUID format as Reviews.
 export const chatCursorSchema = z.string().length(64).refine(value => {
-  const [time, id] = value.split('~');
-  return timestamp.safeParse(time).success && uuid.safeParse(id).success;
+  const [createdAt, resourceId] = value.split('~');
+  if (!timestamp.safeParse(createdAt).success) return false;
+  return uuid.safeParse(resourceId).success;
 }, 'Invalid chat cursor');
 
+const numericString = z.string().regex(/^\d+$/).transform(Number);
+const limitSchema = z.union([z.number(), numericString])
+  .pipe(z.number().int().min(1).max(50))
+  .default(20);
+
 export const chatPaginationSchema = z.strictObject({
-  limit: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
-    .pipe(z.number().int().min(1).max(50))
-    .default(20),
+  limit: limitSchema,
   cursor: chatCursorSchema.optional(),
 });
 
@@ -67,4 +74,9 @@ export const messagePageSchema = z.strictObject({
 export const disputeMessagePageSchema = messagePageSchema.extend({
   bookingId: uuid,
   conversationId: uuid,
-}).refine(page => page.messages.every(m => m.conversationId === page.conversationId));
+}).refine(page => {
+  for (const message of page.messages) {
+    if (message.conversationId !== page.conversationId) return false;
+  }
+  return true;
+});

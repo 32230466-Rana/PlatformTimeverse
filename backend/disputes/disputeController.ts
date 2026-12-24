@@ -12,13 +12,35 @@ import {
 
 const identitySchema = z.object({ id: z.uuid().toLowerCase(), role: z.enum(['USER', 'ADMIN']) });
 export type DisputeIdentity = z.infer<typeof identitySchema>;
+type SessionIdentity = DisputeIdentity | null;
+
 // Only the verified session may supply the actor and role.
 export type ResolveDisputeIdentity = (req: Request) =>
-  DisputeIdentity | null | Promise<DisputeIdentity | null>;
+  SessionIdentity | Promise<SessionIdentity>;
 
-type Disputes = Pick<DisputeService, keyof DisputeService>;
-const empty = z.strictObject({});
-const requestSchema = z.object({ params: empty, query: empty, body: empty.optional() });
+type DisputeServiceMethods = Pick<DisputeService,
+  | 'submitReport'
+  | 'getMyReports'
+  | 'getReportDetails'
+  | 'getDisputeQueue'
+  | 'getDisputeDetails'
+  | 'resolveDispute'
+  | 'getResolution'
+>;
+
+type HandlerOptions = {
+  adminOnly?: boolean;
+  status?: number;
+};
+
+type DisputeAction<Input> = (actor: DisputeIdentity, input: Input) => Promise<unknown>;
+
+const emptyObjectSchema = z.strictObject({});
+const requestSchema = z.object({
+  params: emptyObjectSchema,
+  query: emptyObjectSchema,
+  body: emptyObjectSchema.optional(),
+});
 const bookingRequest = requestSchema.extend({ params: bookingParamsSchema });
 
 function notFound(res: Response) {
@@ -27,48 +49,59 @@ function notFound(res: Response) {
 
 // Match only the known constraints and signals from act() and its pending wrappers.
 function handleDisputeError(res: Response, error: unknown) {
-  if (error && typeof error === 'object' && 'code' in error) {
-    if (error.code === 'P0002') return notFound(res);
-    if (error.code === '23505' && 'constraint' in error) {
-      if (error.constraint === 'reports_booking_id_reporter_id_key') {
-        return res.status(409).json({ error: 'Report already submitted' });
-      }
-      if (error.constraint === 'dispute_resolutions_booking_id_key') {
-        return res.status(409).json({ error: 'Dispute already resolved' });
-      }
+  const failure = { error: 'Dispute request failed' };
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return res.status(500).json(failure);
+  }
+
+  if (error.code === 'P0002') return notFound(res);
+
+  if (error.code === '23505' && 'constraint' in error) {
+    if (error.constraint === 'reports_booking_id_reporter_id_key') {
+      return res.status(409).json({ error: 'Report already submitted' });
     }
-    if (error.code === 'P0001' && 'message' in error) {
-      switch (error.message) {
-        case 'private':
-          return notFound(res);
-        case 'disabled':
-        case 'unauthorized':
-        case 'admin':
-          return res.status(403).json({ error: 'Access denied' });
-        case 'invalid cursor':
-          return res.status(400).json({ error: 'Invalid dispute cursor' });
-        case 'window':
-          return res.status(409).json({ error: 'Reporting is unavailable for this booking' });
-        case 'resolution':
-        case 'settled':
-        case 'no hold':
-          return res.status(409).json({ error: 'Dispute conflicts with the current booking or allocation' });
-      }
+    if (error.constraint === 'dispute_resolutions_booking_id_key') {
+      return res.status(409).json({ error: 'Dispute already resolved' });
     }
   }
-  return res.status(500).json({ error: 'Dispute request failed' });
+
+  if (error.code !== 'P0001' || !('message' in error)) {
+    return res.status(500).json(failure);
+  }
+
+  const message = error.message;
+  if (message === 'private') return notFound(res);
+  if (message === 'disabled' || message === 'unauthorized' || message === 'admin') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  if (message === 'invalid cursor') {
+    return res.status(400).json({ error: 'Invalid dispute cursor' });
+  }
+  if (message === 'window') {
+    return res.status(409).json({ error: 'Reporting is unavailable for this booking' });
+  }
+  if (message === 'resolution' || message === 'settled' || message === 'no hold') {
+    return res.status(409).json({
+      error: 'Dispute conflicts with the current booking or allocation',
+    });
+  }
+  return res.status(500).json(failure);
 }
 
-export function createDisputeController(service: Disputes, resolveIdentity: ResolveDisputeIdentity) {
-  function authenticated<T>(
-    schema: z.ZodType<T>,
-    run: (actor: DisputeIdentity, input: T) => Promise<unknown>,
-    options: { adminOnly?: boolean; status?: number } = {},
+export function createDisputeController(
+  service: DisputeServiceMethods,
+  resolveIdentity: ResolveDisputeIdentity,
+) {
+  function authenticated<Input>(
+    schema: z.ZodType<Input>,
+    action: DisputeAction<Input>,
+    options: HandlerOptions = {},
   ) {
     return async (req: Request, res: Response) => {
       let identity;
       try {
-        identity = identitySchema.safeParse(await resolveIdentity(req));
+        const session = await resolveIdentity(req);
+        identity = identitySchema.safeParse(session);
       } catch {
         return res.status(500).json({ error: 'Unable to verify identity' });
       }
@@ -79,13 +112,19 @@ export function createDisputeController(service: Disputes, resolveIdentity: Reso
         return res.status(403).json({ error: 'Access denied' });
       }
       try {
-        const input = schema.safeParse({ params: req.params, query: req.query, body: req.body });
+        const input = schema.safeParse({
+          params: req.params,
+          query: req.query,
+          body: req.body,
+        });
         if (!input.success) {
           return res.status(400).json({ error: 'Invalid dispute request' });
         }
-        const result = await run(identity.data, input.data);
+        const actor = identity.data;
+        const result = await action(actor, input.data);
         if (result === null) return notFound(res);
-        return res.status(options.status ?? 200).json(result);
+        const status = options.status ?? 200;
+        return res.status(status).json(result);
       } catch (error) {
         return handleDisputeError(res, error);
       }
@@ -106,7 +145,9 @@ export function createDisputeController(service: Disputes, resolveIdentity: Reso
       requestSchema.extend({ params: reportParamsSchema }),
       async (actor, { params }) => {
         const report = await service.getReportDetails(actor.id, params.reportId);
-        return actor.role === 'ADMIN' || report.reporterId === actor.id ? report : null;
+        if (actor.role === 'ADMIN') return report;
+        if (report.reporterId === actor.id) return report;
+        return null;
       },
     ),
     getDisputeQueue: authenticated(
