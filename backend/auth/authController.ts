@@ -12,6 +12,9 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordSchema,
+  twoFactorChallengeSchema,
+twoFactorCodeSchema,
+twoFactorRecoverySchema,
 } from './authValidation.ts';
 
 import {
@@ -24,6 +27,10 @@ import {
   resetUserPassword,
   changeUserPassword,
   getCurrentUserProfile,
+  startTwoFactorEnrollment,
+confirmTwoFactorEnrollment,
+verifyTwoFactorLoginCode,
+verifyTwoFactorRecoveryCode,
 } from './authService.ts';
 
 // REGISTER
@@ -103,7 +110,10 @@ export async function login(req: Request, res: Response) {
 
     const { email, password } = result.data;
 
-    const resultUser = await loginUser(email.toLowerCase(), password);
+    const resultUser = await loginUser(
+      email.toLowerCase(),
+      password
+    );
 
     if (!resultUser) {
       return res.status(401).json({
@@ -111,18 +121,12 @@ export async function login(req: Request, res: Response) {
       });
     }
 
-    res.cookie('refreshToken', resultUser.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/api/auth',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
     return res.status(200).json({
-      message: 'Login successful',
-      user: resultUser.user,
-      accessToken: resultUser.accessToken,
+      message: resultUser.stage === '2fa-required'
+        ? 'Two-factor authentication required'
+        : 'Two-factor authentication enrollment required',
+      stage: resultUser.stage,
+      challengeToken: resultUser.challengeToken,
     });
   } catch (error: unknown) {
     console.error('Login error:', error);
@@ -132,7 +136,6 @@ export async function login(req: Request, res: Response) {
     });
   }
 }
-
 // REFRESH TOKEN
 
 export async function refresh(req: Request, res: Response) {
@@ -404,6 +407,194 @@ export async function me(req: AuthRequest, res: Response) {
 
     return res.status(500).json({
       error: 'Failed to retrieve user profile',
+    });
+  }
+}
+// TWO-FACTOR ENROLLMENT
+
+export async function enrollTwoFactor(req: Request, res: Response) {
+  const result = twoFactorChallengeSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({ error: 'Invalid challenge data' });
+  }
+
+  try {
+    const enrollment = await startTwoFactorEnrollment(
+      result.data.challengeToken
+    );
+
+    if (!enrollment) {
+      return res.status(401).json({
+        error: 'Invalid or expired enrollment challenge',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'Scan this QR code with your authenticator app',
+      ...enrollment,
+    });
+  } catch (error: unknown) {
+    console.error('2FA enrollment error:', error);
+    return res.status(500).json({ error: '2FA enrollment failed' });
+  }
+}
+
+// CONFIRM TWO-FACTOR ENROLLMENT
+
+export async function confirmTwoFactor(
+  req: Request,
+  res: Response
+) {
+  const result = twoFactorCodeSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid two-factor authentication data',
+    });
+  }
+
+  try {
+    const session = await confirmTwoFactorEnrollment(
+      result.data.challengeToken,
+      result.data.code
+    );
+
+    if (!session) {
+      return res.status(401).json({
+        error: 'Invalid or expired challenge',
+      });
+    }
+
+    if ('retryChallengeToken' in session) {
+      return res.status(401).json({
+        error: 'Incorrect authenticator code. Please try again.',
+        challengeToken: session.retryChallengeToken,
+      });
+    }
+
+    res.cookie('refreshToken', session.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/auth',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      message: 'Two-factor authentication enabled successfully',
+      user: session.user,
+      accessToken: session.accessToken,
+      recoveryCodes: session.recoveryCodes,
+    });
+  } catch (error: unknown) {
+    console.error('Two-factor confirmation error:', error);
+
+    return res.status(500).json({
+      error: 'Unable to confirm two-factor authentication',
+    });
+  }
+}
+// TWO-FACTOR LOGIN
+
+export async function verifyTwoFactor(
+  req: Request,
+  res: Response
+) {
+  const result = twoFactorCodeSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: 'Invalid two-factor authentication data',
+    });
+  }
+
+  try {
+    const session = await verifyTwoFactorLoginCode(
+      result.data.challengeToken,
+      result.data.code
+    );
+
+    if (!session) {
+      return res.status(401).json({
+        error: 'Invalid or expired challenge',
+      });
+    }
+
+    if ('retryChallengeToken' in session) {
+      return res.status(401).json({
+        error: 'Incorrect authenticator code. Please try again.',
+        challengeToken: session.retryChallengeToken,
+      });
+    }
+
+    res.cookie('refreshToken', session.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/auth',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      message: 'Two-factor authentication successful',
+      user: session.user,
+      accessToken: session.accessToken,
+    });
+  } catch (error: unknown) {
+    console.error('Two-factor verification error:', error);
+
+    return res.status(500).json({
+      error: 'Unable to verify two-factor authentication',
+    });
+  }
+}
+
+// TWO-FACTOR RECOVERY LOGIN
+
+export async function verifyTwoFactorRecovery(req: Request, res: Response) {
+  const result = twoFactorRecoverySchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({ error: 'Invalid recovery data' });
+  }
+
+  try {
+    const session = await verifyTwoFactorRecoveryCode(
+      result.data.challengeToken,
+      result.data.recoveryCode
+    );
+
+    if (!session) {
+  return res.status(401).json({
+    error: 'Invalid or expired challenge',
+  });
+}
+
+if ('retryChallengeToken' in session) {
+  return res.status(401).json({
+    error: 'Incorrect recovery code. Please try again.',
+    challengeToken: session.retryChallengeToken,
+  });
+}
+
+    res.cookie('refreshToken', session.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/auth',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      message: 'Recovery code accepted',
+      user: session.user,
+      accessToken: session.accessToken,
+    });
+  } catch (error: unknown) {
+    console.error('2FA recovery error:', error);
+    return res.status(500).json({
+      error: '2FA recovery failed',
     });
   }
 }

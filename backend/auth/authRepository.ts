@@ -129,3 +129,97 @@ export async function revokeRefreshToken(
 
   return rows[0]?.revoked ?? false;
 }
+// TWO-FACTOR CHALLENGES
+
+export async function issueTwoFactorChallenge(
+  userId: string,
+  purpose: string,
+  tokenHash: string,
+  expiresAt: Date
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT tv.issue_two_factor_challenge($1, $2, $3, $4) AS issued`,
+    [userId, purpose, tokenHash, expiresAt]
+  );
+
+  return rows[0]?.issued ?? false;
+}
+
+export async function consumeTwoFactorChallenge(
+  tokenHash: string,
+  purpose: string
+): Promise<string | null> {
+  const { rows } = await pool.query(
+    `SELECT tv.consume_two_factor_challenge($1, $2) AS user_id`,
+    [tokenHash, purpose]
+  );
+
+  return rows[0]?.user_id ?? null;
+}
+
+// TWO-FACTOR ENROLLMENT
+
+export async function beginTwoFactorEnrollment(
+  userId: string,
+  encryptedSecret: string
+): Promise<void> {
+  await pool.query(
+    `SELECT tv.begin_two_factor_enrollment($1, $2)`,
+    [userId, encryptedSecret]
+  );
+}
+
+export async function confirmTwoFactorEnrollment(
+  userId: string,
+  verifiedStep: number | null,
+  recoveryCodeHashes: string[]
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT tv.confirm_two_factor_enrollment($1, $2, $3) AS confirmed`,
+    [userId, verifiedStep, recoveryCodeHashes]
+  );
+
+  return rows[0]?.confirmed ?? false;
+}
+
+// TWO-FACTOR LOGIN
+
+export async function verifyTwoFactorLogin(
+  userId: string,
+  verifiedStep: number | null
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT tv.verify_two_factor_login($1, $2) AS verified`,
+    [userId, verifiedStep]
+  );
+
+  return rows[0]?.verified ?? false;
+}
+
+export async function consumeTwoFactorRecoveryCode(
+  userId: string,
+  codeHash: string
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT tv.consume_two_factor_recovery_code($1, $2) AS consumed`,
+    [userId, codeHash]
+  );
+
+  return rows[0]?.consumed ?? false;
+}
+export interface TwoFactorAuthData {
+  secret_encrypted: string | null;
+  is_enabled: boolean;
+  last_used_step: string | number | null;
+}
+
+export async function getTwoFactorAuthData(
+  userId: string
+): Promise<TwoFactorAuthData | null> {
+  const { rows } = await pool.query(
+    'SELECT * FROM tv.get_two_factor_auth_data($1)',
+    [userId]
+  );
+
+  return rows[0] ?? null;
+}

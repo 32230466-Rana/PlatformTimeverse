@@ -17,7 +17,7 @@ async function ready() {
     r.db !== 'timeverse' ||
     r.usr !== 'tv_runtime' ||
     !r.access ||
-    r.tables !== 26
+    r.tables !== 28
   ) {
     throw Error('Unexpected database state');
   }

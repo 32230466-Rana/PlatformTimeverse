@@ -6,7 +6,14 @@ import {
   randomBytes,
   randomUUID,
 } from 'node:crypto';
-
+import {
+  encryptSecret,
+  decryptSecret,
+  createTotpSecret,
+  createTotpQRCode,
+  verifyTotpCode,
+  createRecoveryCodes,
+} from './totpService.ts';
 import { pool } from '../db.ts';
 import { sendAuthEmail } from '../email/emailService.ts';
 
@@ -20,7 +27,15 @@ import {
   getAuthProfile,
   getPasswordHash,
   changePassword as updatePassword,
+    issueTwoFactorChallenge,
+  getTwoFactorAuthData,
+    consumeTwoFactorChallenge,
+  beginTwoFactorEnrollment,
+  confirmTwoFactorEnrollment as confirmTwoFactorEnrollmentInDatabase,
+  verifyTwoFactorLogin,
+  consumeTwoFactorRecoveryCode,
 } from './authRepository.ts';
+
 
 const ACCESS_TOKEN_LIFETIME = 15 * 60;
 const REFRESH_TOKEN_LIFETIME = 7 * 24 * 60 * 60;
@@ -65,6 +80,52 @@ function getAccessToken(userId: string, role: string): string {
 
 // LOGIN
 
+async function createTwoFactorChallenge(
+  userId: string,
+  purpose: string
+): Promise<string> {
+  const challengeToken = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+  const issued = await issueTwoFactorChallenge(
+    userId,
+    purpose,
+    hashToken(challengeToken),
+    expiresAt
+  );
+
+  if (!issued) {
+    throw new Error('Unable to issue two-factor challenge');
+  }
+
+  return challengeToken;
+}
+
+export async function createAuthenticatedSession(
+  userId: string,
+  role: string
+) {
+  const accessToken = getAccessToken(userId, role);
+  const refreshToken = randomBytes(32).toString('base64url');
+  const refreshTokenHash = hashToken(refreshToken);
+  const sessionId = randomUUID();
+
+  const expiresAt = new Date(
+    Date.now() + REFRESH_TOKEN_LIFETIME * 1000
+  );
+
+  await pool.query(
+    'SELECT tv.create_session($1, $2, $3, $4)',
+    [userId, sessionId, refreshTokenHash, expiresAt]
+  );
+
+  return {
+    user: { id: userId, role },
+    accessToken,
+    refreshToken,
+  };
+}
+
 export async function loginUser(email: string, password: string) {
   const user = await findUserByEmail(email);
 
@@ -81,28 +142,22 @@ export async function loginUser(email: string, password: string) {
     return null;
   }
 
-  const accessToken = getAccessToken(user.id, user.role);
+  const twoFactorData = await getTwoFactorAuthData(user.id);
 
-  const refreshToken = randomBytes(32).toString('base64url');
-  const refreshTokenHash = hashToken(refreshToken);
-  const sessionId = randomUUID();
+  const purpose = twoFactorData?.is_enabled
+    ? '2fa-login'
+    : '2fa-enroll-begin';
 
-  const expiresAt = new Date(
-    Date.now() + REFRESH_TOKEN_LIFETIME * 1000
-  );
-
-  await pool.query(
-    'SELECT tv.create_session($1, $2, $3, $4)',
-    [user.id, sessionId, refreshTokenHash, expiresAt]
+  const challengeToken = await createTwoFactorChallenge(
+    user.id,
+    purpose
   );
 
   return {
-    user: {
-      id: user.id,
-      role: user.role,
-    },
-    accessToken,
-    refreshToken,
+    stage: twoFactorData?.is_enabled
+      ? '2fa-required'
+      : '2fa-enrollment-required',
+    challengeToken,
   };
 }
 
@@ -255,4 +310,206 @@ export async function changeUserPassword(
 
 export async function getCurrentUserProfile(userId: string) {
   return getAuthProfile(userId);
+}
+
+// TWO-FACTOR ENROLLMENT
+
+export async function startTwoFactorEnrollment(
+  challengeToken: string
+) {
+  const userId = await consumeTwoFactorChallenge(
+    hashToken(challengeToken),
+    '2fa-enroll-begin'
+  );
+
+  if (!userId) {
+    return null;
+  }
+
+  const profile = await getAuthProfile(userId);
+
+  if (!profile) {
+    return null;
+  }
+
+  const secret = createTotpSecret();
+  const encryptedSecret = encryptSecret(secret);
+
+  await beginTwoFactorEnrollment(userId, encryptedSecret);
+
+  const qrCode = await createTotpQRCode(
+    secret,
+    profile.email
+  );
+
+  const nextChallenge = await createTwoFactorChallenge(
+    userId,
+    '2fa-enroll-confirm'
+  );
+
+  return {
+    challengeToken: nextChallenge,
+    qrCode,
+    secret,
+  };
+}
+export async function confirmTwoFactorEnrollment(
+  challengeToken: string,
+  code: string
+) {
+  const userId = await consumeTwoFactorChallenge(
+    hashToken(challengeToken),
+    '2fa-enroll-confirm'
+  );
+
+  if (!userId) {
+    return null;
+  }
+
+  const twoFactorData = await getTwoFactorAuthData(userId);
+
+  if (!twoFactorData?.secret_encrypted) {
+    return null;
+  }
+
+  const secret = decryptSecret(twoFactorData.secret_encrypted);
+
+  const lastUsedStep = twoFactorData.last_used_step === null
+    ? undefined
+    : Number(twoFactorData.last_used_step);
+
+  const verifiedStep = await verifyTotpCode(
+    secret,
+    code,
+    lastUsedStep
+  );
+
+  const recoveryCodes = verifiedStep === null
+    ? []
+    : createRecoveryCodes(10);
+
+  const recoveryCodeHashes = recoveryCodes.map(hashToken);
+
+  const confirmed = await confirmTwoFactorEnrollmentInDatabase(
+  userId,
+  verifiedStep,
+  recoveryCodeHashes
+);
+
+  if (!confirmed) {
+  const retryChallengeToken = await createTwoFactorChallenge(
+    userId,
+    '2fa-enroll-confirm'
+  );
+
+  return { retryChallengeToken };
+}
+
+  const profile = await getAuthProfile(userId);
+
+  if (!profile) {
+    return null;
+  }
+
+  const session = await createAuthenticatedSession(
+    userId,
+    profile.role
+  );
+
+  return {
+    ...session,
+    recoveryCodes,
+  };
+}
+// TWO-FACTOR LOGIN VERIFICATION
+
+export async function verifyTwoFactorLoginCode(
+  challengeToken: string,
+  code: string
+) {
+  const userId = await consumeTwoFactorChallenge(
+    hashToken(challengeToken),
+    '2fa-login'
+  );
+
+  if (!userId) return null;
+
+  const twoFactorData = await getTwoFactorAuthData(userId);
+
+  if (
+    !twoFactorData?.is_enabled ||
+    !twoFactorData.secret_encrypted
+  ) {
+    return null;
+  }
+
+  const secret = decryptSecret(twoFactorData.secret_encrypted);
+
+  const lastUsedStep =
+    twoFactorData.last_used_step === null
+      ? undefined
+      : Number(twoFactorData.last_used_step);
+
+  const verifiedStep = await verifyTotpCode(
+    secret,
+    code,
+    lastUsedStep
+  );
+
+  const verified = await verifyTwoFactorLogin(
+    userId,
+    verifiedStep
+  );
+
+  if (!verified || verifiedStep === null) {
+    const retryChallengeToken = await createTwoFactorChallenge(
+      userId,
+      '2fa-login'
+    );
+
+    return { retryChallengeToken };
+  }
+
+  const profile = await getAuthProfile(userId);
+
+  if (!profile) return null;
+
+  return createAuthenticatedSession(userId, profile.role);
+}
+// TWO-FACTOR RECOVERY LOGIN
+
+export async function verifyTwoFactorRecoveryCode(
+  challengeToken: string,
+  recoveryCode: string
+) {
+  const userId = await consumeTwoFactorChallenge(
+    hashToken(challengeToken),
+    '2fa-login'
+  );
+
+  if (!userId) {
+    return null;
+  }
+
+  const consumed = await consumeTwoFactorRecoveryCode(
+    userId,
+    hashToken(recoveryCode)
+  );
+
+  if (!consumed) {
+    const retryChallengeToken = await createTwoFactorChallenge(
+      userId,
+      '2fa-login'
+    );
+
+    return { retryChallengeToken };
+  }
+
+  const profile = await getAuthProfile(userId);
+
+  if (!profile) {
+    return null;
+  }
+
+  return createAuthenticatedSession(userId, profile.role);
 }
