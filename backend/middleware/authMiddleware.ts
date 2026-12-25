@@ -1,6 +1,6 @@
-
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { pool } from '../db.ts';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -9,7 +9,7 @@ export interface AuthRequest extends Request {
   };
 }
 
-export function authenticateToken(
+export async function authenticateToken(
   req: AuthRequest,
   res: Response,
   next: NextFunction
@@ -49,13 +49,26 @@ export function authenticateToken(
       });
     }
 
+    const { rows } = await pool.query(
+      'SELECT is_enabled FROM tv.get_two_factor_auth_data($1)',
+      [decoded.sub]
+    );
+
+    if (!rows[0]?.is_enabled) {
+      return res.status(403).json({
+        error: 'Two-factor authentication is required',
+      });
+    }
+
     req.user = {
       id: decoded.sub,
       role: decoded.role,
     };
 
-    next();
-  } catch {
+    return next();
+  } catch (error: unknown) {
+    console.error('Authentication error:', error);
+
     return res.status(401).json({
       error: 'Invalid or expired access token',
     });
@@ -80,6 +93,6 @@ export function authorizeRoles(...allowedRoles: string[]) {
       });
     }
 
-    next();
+    return next();
   };
 }

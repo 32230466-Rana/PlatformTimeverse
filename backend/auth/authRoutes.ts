@@ -10,6 +10,10 @@ import {
     resetPassword,
     changePassword,
     me,
+    enrollTwoFactor,
+confirmTwoFactor,
+verifyTwoFactor,
+verifyTwoFactorRecovery,
 } from './authController.ts';
 
 import {
@@ -22,6 +26,11 @@ const router = Router();
 // Public authentication routes
 router.post('/register', register);
 router.post('/login', login);
+// Two-factor authentication
+router.post('/2fa/enroll', enrollTwoFactor);
+router.post('/2fa/confirm', confirmTwoFactor);
+router.post('/2fa/verify', verifyTwoFactor);
+router.post('/2fa/recovery', verifyTwoFactorRecovery);
 router.post('/refresh', refresh);
 router.post('/logout', logout);
 

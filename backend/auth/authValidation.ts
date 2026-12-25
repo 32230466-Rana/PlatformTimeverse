@@ -56,3 +56,21 @@ export const changePasswordSchema = z.object({
     path: ['newPassword'],
   }
 );
+// Two-factor authentication
+
+export const twoFactorChallengeSchema = z.object({
+  challengeToken: z.string().min(1).max(512),
+});
+
+export const twoFactorCodeSchema = z.object({
+  challengeToken: z.string().min(1).max(512),
+  code: z.string().regex(/^\d{6}$/, 'Code must contain exactly 6 digits'),
+});
+
+export const twoFactorRecoverySchema = z.object({
+  challengeToken: z.string().min(1).max(512),
+  recoveryCode: z.string().regex(
+    /^[A-F0-9]{10}$/,
+    'Invalid recovery code format'
+  ),
+});
