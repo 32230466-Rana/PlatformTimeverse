@@ -3,6 +3,12 @@ import { once } from "node:events";
 import { pool } from "./db.ts";
 import authRoutes from "./auth/authRoutes.ts";
 import cookieParser from "cookie-parser";
+
+import profileRoutes from "./profile/profileRoutes.ts";
+import skillRoutes from "./skills/skillRoutes.ts";
+import categoryRoutes from "./categories/categoryRoutes.ts";
+import serviceRoutes from "./services/serviceRoutes.ts";
+
 import {
   errorMiddleware,
   notFoundMiddleware,
@@ -11,6 +17,7 @@ import {
   authenticateToken,
   type AuthRequest,
 } from "./middleware/authMiddleware.ts";
+
 const app = express();
 
 async function ready() {
@@ -35,7 +42,13 @@ async function ready() {
 app.disable("x-powered-by");
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
+
 app.use("/api/auth", authRoutes);
+app.use("/api", profileRoutes);
+app.use("/api", skillRoutes);
+app.use("/api", categoryRoutes);
+app.use("/api", serviceRoutes);
+
 app.get("/api/test/protected", authenticateToken, (req, res) => {
   const authReq = req as AuthRequest;
 
@@ -44,6 +57,7 @@ app.get("/api/test/protected", authenticateToken, (req, res) => {
     user: authReq.user,
   });
 });
+
 app.get("/health/db", async (_req, res) => {
   try {
     res.json(await ready());
@@ -51,9 +65,11 @@ app.get("/health/db", async (_req, res) => {
     res.status(503).json({ error: "Database unavailable" });
   }
 });
+
 // Keep these two last, after every route: unknown URLs, then all errors.
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);
+
 const test = process.argv.includes("--test");
 
 const server = app.listen(
