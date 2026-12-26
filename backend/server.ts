@@ -2,6 +2,9 @@ import express from "express";
 import { once } from "node:events";
 import { pool } from "./db.ts";
 import authRoutes from "./auth/authRoutes.ts";
+import walletRoutes from "./wallet/walletRoutes.ts";
+import bookingRoutes from "./booking/bookingRoutes.ts";
+import wishRoutes from "./wish/wishRoutes.ts";
 import cookieParser from "cookie-parser";
 
 import profileRoutes from "./profile/profileRoutes.ts";
@@ -31,7 +34,7 @@ async function ready() {
     r.db !== "timeverse" ||
     r.usr !== "tv_runtime" ||
     !r.access ||
-    r.tables !== 28
+    r.tables !== 29
   ) {
     throw Error("Unexpected database state");
   }
@@ -44,6 +47,9 @@ app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
 app.use("/api/auth", authRoutes);
+app.use("/api/wallet", walletRoutes);
+app.use("/api/bookings", bookingRoutes);
+app.use("/api/wishes", wishRoutes);
 app.use("/api", profileRoutes);
 app.use("/api", skillRoutes);
 app.use("/api", categoryRoutes);
