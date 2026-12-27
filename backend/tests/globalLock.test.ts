@@ -20,7 +20,9 @@ test("every function that moves money takes the write lock, directly or through 
   // Volatile functions the API or the worker can run. Accounts, profiles and two-factor data are
   // other modules and never touch the wallet, reservation or contribution tables.
   const { rows } = await owner.query(
-    `SELECT p.proname, p.prosrc ~ 'gate\\(' AS gates, p.prosrc ~* 'wallet|reservation|contribution|escrow' AS touches_money
+    // dispute_actor() (migration 042) takes tv.gate() before anything else, and the report and resolution
+    // entry points call it first; the assertion after this query checks that claim against its source.
+    `SELECT p.proname, p.prosrc ~ '(gate|dispute_actor)\\(' AS gates, p.prosrc ~* 'wallet|reservation|contribution|escrow' AS touches_money
        FROM pg_proc p
       WHERE p.pronamespace = 'tv'::regnamespace AND p.provolatile = 'v'
         AND (has_function_privilege('tv_runtime', p.oid, 'EXECUTE') OR has_function_privilege('tv_worker', p.oid, 'EXECUTE'))
@@ -29,6 +31,12 @@ test("every function that moves money takes the write lock, directly or through 
   const moneyWithoutGate = rows.filter((r) => r.touches_money && !r.gates).map((r) => r.proname as string);
   assert.deepEqual(moneyWithoutGate, [], "a function that touches money must call gate()");
   assert.ok(rows.some((r) => r.gates), "the catalog query found the gated functions");
+  const actor = await owner.query(
+    "SELECT prosrc FROM pg_proc WHERE pronamespace = 'tv'::regnamespace AND proname = 'dispute_actor'");
+  assert.equal(actor.rowCount, 1);
+  assert.match(actor.rows[0].prosrc as string, /PERFORM tv\.gate\(actor_id\)/, "dispute_actor takes the write lock");
+  // ... and it does so before it reads anything, so the callers take no row lock ahead of the global lock.
+  assert.ok(!/FROM/.test((actor.rows[0].prosrc as string).split("tv.gate")[0] ?? ""), "no query before the gate");
 
   // Wrappers and system entry points that delegate: they must reach gate() through act() or sweep().
   const delegates = await owner.query(
