@@ -1,0 +1,135 @@
+/* Integration additions. style.css, auth.css and atmosphere.css are the approved design and stay untouched;
+   everything a real backend needs (loading, errors, real forms, escrow states, admin) is styled here in the same language. */
+
+/* ---- states ---- */
+.loading{display:flex;align-items:center;gap:12px;justify-content:center;padding:34px;color:var(--muted);font-size:.9rem}
+.loading-orb{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffe6b4,var(--gold) 60%,#8c5a16);box-shadow:0 0 0 0 #ebc27866;animation:orb-pulse 1.4s ease-in-out infinite}
+@keyframes orb-pulse{50%{transform:scale(1.18);box-shadow:0 0 0 9px #ebc27800}}
+.error-note{background:#fbe9e4;color:#8f3b2a;justify-content:space-between}.error-note span{flex:1}
+.error{color:#a9402e;font-size:.85rem;margin:4px 0 0}
+.toast-warn{border-color:#e0a494;background:#fff3ef}
+.muted.small,.small{font-size:.78rem}
+.prewrap{white-space:pre-wrap}
+.inline-link{display:inline;padding:0;font-size:inherit;vertical-align:baseline}
+.pager{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:22px}
+.chips-gap{flex:1 1 12px;min-width:12px}
+.stack{display:grid;gap:18px;align-content:start}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:.88rem;margin:0 0 14px}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
+.code{background:#f6ecdf;border-radius:10px;padding:12px;font-size:.78rem;overflow:auto;max-height:260px}
+.section-title{font-family:var(--serif);font-size:1.4rem;margin:30px 0 12px;color:var(--plum)}
+
+/* ---- statuses ---- */
+.status-confirmed,.status-completed,.status-funded,.status-in_use{background:#e3f1df;color:#2f6b3a}
+.status-cancelled,.status-rejected,.status-expired{background:#f0e6ea;color:#7c5a69}
+.status-disputed,.status-under_review{background:#e9ecf7;color:#3f4c8c}
+.status-awaiting_completion{background:#fdeccc;color:#8c5a12}
+
+/* ---- auth additions ---- */
+.auth-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.auth-input select{min-width:0;width:100%;border:0;outline:none!important;background:transparent;color:#3b2a47;padding:15px 0;font-size:1rem}
+.auth-links{display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:center;margin-top:4px}
+.auth-link{background:none;border:0;padding:4px 0;color:#9a6a24;font-weight:600;font-size:.84rem;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.auth-link:hover{text-decoration:underline}.auth-link:disabled{opacity:.5;cursor:default}
+.auth-hint{font-size:.78rem;color:#897464;margin:-4px 0 0;line-height:1.5}.auth-hint code{font-size:.8rem;letter-spacing:.06em;color:#5b3f62;word-break:break-all}
+.auth-qr{display:grid;justify-items:center;gap:10px;text-align:center}.auth-qr img{border-radius:14px;background:#fff;padding:8px;box-shadow:0 8px 24px #5332391a}
+.auth-codes{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.auth-codes li{background:#fffdf8;border:1px dashed #dfc6a2;border-radius:10px;padding:10px;text-align:center}.auth-codes code{font-size:.95rem;letter-spacing:.12em;color:#3b2a47}
+.auth-note-error{background:#fbe9e4;border-color:#ebc1b5;color:#8f3b2a}
+.auth-note-ok{background:#eaf3e6;border-color:#c9dfbf;color:#3a6a3d}
+.auth-form form{display:grid;gap:14px}
+
+/* ---- marketplace ---- */
+.review-list{list-style:none;padding:0;margin:0;display:grid;gap:12px}.review-list li{background:#fbf3ea;border-radius:12px;padding:12px 14px}.review-list p{margin:6px 0}
+.booking-row .status{align-self:flex-start}
+
+/* ---- bookings ---- */
+.booking-detail .booking-side{align-self:start;position:sticky;top:90px;display:grid;gap:10px}
+.booking-side .full{width:100%;justify-content:center}
+.completion-list{list-style:none;padding:0;margin:0;display:grid;gap:8px;font-size:.88rem;color:var(--muted)}.completion-list li{display:flex;align-items:center;gap:8px}.completion-list li.done{color:#2f6b3a}
+.history{padding-left:18px;margin:0;display:grid;gap:8px;font-size:.88rem}.history p{margin:3px 0 0;color:var(--muted);font-style:italic}
+.stars{display:flex;gap:6px;justify-content:center;margin:6px 0 14px}.star-btn{background:none;border:0;cursor:pointer;color:#d6c3a6;padding:4px;transition:transform .15s}.star-btn.on{color:#d9a74b}.star-btn:hover{transform:scale(1.15)}
+.parties{display:flex;flex-wrap:wrap;gap:18px 34px;margin:12px 0}
+.report-list{list-style:none;padding:0;margin:0;display:grid;gap:12px}.report-list li{background:#fbf3ea;border-radius:12px;padding:12px 14px}.report-list p{margin:6px 0 0}
+.investigation{max-height:320px;overflow:auto;background:#fbf6f0;border-radius:14px;padding:12px}.investigation .bubble small{display:block;color:var(--muted);font-size:.72rem;margin-bottom:4px}
+
+/* ---- escrow visual: the design's gold thread, now driven by the real reservation state ---- */
+.escrow-visual{background:linear-gradient(135deg,#fff8ee,#f8ecdf);border:1px solid #ecd9c3;border-radius:16px;padding:16px;margin:8px 0 18px}
+.escrow-visual p{margin:10px 0 0;font-size:.86rem;color:#6b4e3f}
+.escrow-lane{display:flex;align-items:center;gap:10px}
+.escrow-node{font-size:.72rem;font-weight:700;color:var(--plum);white-space:nowrap}
+.escrow-vault{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#ffe9bd,#d9a74b 65%,#9a6a24);color:#fff;box-shadow:0 6px 18px #b87b2655;animation:vault-breathe 3.4s ease-in-out infinite}
+@keyframes vault-breathe{50%{box-shadow:0 6px 26px #b87b2699;transform:scale(1.05)}}
+.escrow-track{position:relative;flex:1;height:3px;border-radius:3px;background:linear-gradient(90deg,#ebc27855,#ebc278);overflow:visible}
+.escrow-orb{position:absolute;top:50%;left:0;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:radial-gradient(circle,#fff5d6,#d9a74b);box-shadow:0 0 10px #ebc278;opacity:0}
+.escrow-reserved .escrow-track:first-of-type .escrow-orb{animation:orb-in 2.6s linear infinite}
+.escrow-reserved .escrow-orb:nth-child(2){animation-delay:.9s}.escrow-reserved .escrow-orb:nth-child(3){animation-delay:1.8s}
+@keyframes orb-in{0%{left:0;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:100%;opacity:0}}
+.escrow-released .escrow-track.second .escrow-orb,.escrow-split .escrow-track.second .escrow-orb{animation:orb-in 2.2s linear infinite}
+.escrow-released .escrow-track.second .escrow-orb:nth-child(2),.escrow-split .escrow-track.second .escrow-orb:nth-child(2){animation-delay:1.1s}
+.escrow-refunded .escrow-track:first-of-type .escrow-orb,.escrow-split .escrow-track:first-of-type .escrow-orb{animation:orb-back 2.2s linear infinite}
+.escrow-refunded .escrow-orb:nth-child(2),.escrow-split .escrow-track:first-of-type .escrow-orb:nth-child(2){animation-delay:1.1s}
+@keyframes orb-back{0%{left:100%;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:0;opacity:0}}
+.escrow-frozen .escrow-vault{background:radial-gradient(circle at 35% 30%,#eef6ff,#9cc3e6 65%,#4d7fb0);box-shadow:0 0 0 4px #cfe3f6,0 6px 18px #4d7fb055;animation:none}
+.escrow-frozen .escrow-track{background:repeating-linear-gradient(90deg,#b9d3ea 0 6px,transparent 6px 11px)}
+.escrow-frozen .escrow-visual,.escrow-frozen{background:linear-gradient(135deg,#f4f8fd,#e8f0f8);border-color:#cfe0ef}
+.escrow-frozen p{color:#3f5f80}
+.escrow-released .escrow-vault{background:radial-gradient(circle at 35% 30%,#e6f6dd,#7fbf7a 65%,#2f6b3a)}
+.escrow-refunded .escrow-vault{background:radial-gradient(circle at 35% 30%,#f3e9ff,#b79bd6 65%,#5b3f80)}
+.escrow-none .escrow-vault{background:#d9cfc6;box-shadow:none;animation:none}.escrow-none .escrow-track{background:#e8ddd4}
+
+/* ---- wallet ---- */
+.escrow-particles{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.escrow-particles i{position:absolute;bottom:-8px;left:var(--p-x);width:6px;height:6px;border-radius:50%;background:#ffe3a8;box-shadow:0 0 10px #ffd27a;animation:rise 5.5s linear infinite;animation-delay:var(--p-delay);opacity:0}
+@keyframes rise{0%{transform:translateY(0);opacity:0}15%{opacity:.9}100%{transform:translateY(-220px) translateX(14px);opacity:0}}
+.wallet-balance{position:relative;overflow:hidden}
+
+/* ---- messages & notifications ---- */
+.unread-badge{margin-left:auto;background:var(--gold);color:#fff;font-size:.68rem;font-weight:700;border-radius:99px;padding:2px 7px}
+.bubble small{display:block;font-size:.68rem;color:var(--muted);margin-top:4px}
+.chat-header small{display:block}
+.ledger-row.notification{width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit;color:inherit}
+.ledger-row.notification:hover{background:#fbf3ea}
+.ledger-row.is-unread b{color:var(--plum-dark)}
+.ledger-row .notice-icon.negative{background:#f6dcd5;color:#a9402e}
+.ledger-row > div small{display:block}
+
+/* ---- profile ---- */
+.skills-title{font-family:var(--serif);font-size:1.1rem;margin:22px 0 8px;align-self:stretch;text-align:left}
+.skill-chip{display:inline-flex;align-items:center;gap:6px;padding-right:6px}.skill-chip button{background:#ffffff33;border:0;color:inherit;border-radius:50%;width:20px;height:20px;display:grid;place-items:center;cursor:pointer}
+.profile-card label{width:100%;text-align:left;font-size:.8rem;font-weight:600;color:var(--muted);display:grid;gap:6px}
+.profile-card label input{width:100%;border:1px solid var(--border);border-radius:11px;padding:10px 12px;font:inherit}
+.profile-card .chips{justify-content:center}
+
+/* ---- home rail ---- */
+.welcome-home.has-rail{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start;justify-content:stretch}
+.welcome-main{display:flex;flex-direction:column;gap:30px;min-width:0}
+.home-rail{display:grid;gap:14px;position:sticky;top:90px}
+.home-rail .rail-card{background:var(--cream);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);display:grid;gap:8px;padding:18px}
+.home-rail .rail-card strong{font-family:var(--serif);font-size:2.2rem;color:var(--plum);line-height:1}.home-rail .rail-card strong small{font-size:.9rem;font-family:"DM Sans",sans-serif;color:var(--muted)}
+.home-rail .rail-card small{color:var(--muted);font-size:.8rem}
+.home-rail .wallet-metrics{display:flex;gap:16px}.home-rail .wallet-metrics span{display:grid;font-size:.78rem}.home-rail .wallet-metrics b{font-size:.95rem}
+.home-rail .eyebrow{font-size:.68rem}
+.home-rail .steps{margin:6px 0}
+@media(max-width:1100px){.welcome-home.has-rail{grid-template-columns:1fr}.home-rail{position:static;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
+
+/* ---- wishes ---- */
+.wish-grid-section{margin-top:12px}
+.wish-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.wish-grid .wish-card{text-align:left;background:var(--cream);border:1px solid var(--border);border-radius:16px;padding:14px;cursor:pointer;display:grid;gap:8px;transition:transform .2s,box-shadow .2s;font:inherit;color:inherit}
+.wish-grid .wish-card:hover{transform:translateY(-3px);box-shadow:var(--shadow)}
+.wish-grid .wish-card.selected{border-color:var(--gold);box-shadow:0 0 0 3px #ebc27855}
+.wish-grid .wish-card h3{font-family:var(--serif);font-size:1.05rem;margin:0}.wish-grid .wish-card small{color:var(--muted)}
+.wish-cancel{margin-top:10px}
+
+/* ---- admin ---- */
+.audit-filters input{flex:1 1 200px;border:1px solid var(--border);border-radius:11px;padding:9px 12px;font:inherit;min-width:0}
+
+@media(max-width:720px){.two,.auth-two{grid-template-columns:1fr}.booking-detail .booking-side{position:static}}
+@media(prefers-reduced-motion:reduce){.loading-orb,.escrow-vault,.escrow-orb,.escrow-particles i{animation:none!important}.escrow-orb{opacity:.8;left:50%}}
+.parties .inline div{display:grid}.parties .inline small{line-height:1.2}
+
+.add-category{display:flex;gap:8px;margin:-6px 0 4px}.add-category input{flex:1;border:1px solid var(--border);border-radius:11px;padding:10px 12px;font:inherit;min-width:0}
+
+.slot-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}.slot-list li{display:flex;align-items:center;gap:8px;background:#fbf3ea;border-radius:10px;padding:8px 12px;font-size:.88rem}.slot-list li .icon-btn{margin-left:auto}
+.availability{margin-top:22px}.slot-form{display:grid;gap:12px}

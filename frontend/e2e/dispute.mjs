@@ -1,0 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { api, signIn } from './seed.mjs';
+import pg from '../../backend/node_modules/pg/lib/index.js';
+const u = JSON.parse(readFileSync('./users.json')), c = JSON.parse(readFileSync('./catalog.json'));
+const maya = await signIn(u.hassan), jineen = await signIn(u.jineen);
+const key = crypto.randomUUID();
+const r = await api('/api/bookings', { method: 'POST', token: maya, headers: { 'idempotency-key': key }, body: { serviceId: c.services.english, providerId: u.jineen.id, startAt: new Date(Date.now() + 2 * 86400000).toISOString() } });
+if (r.status !== 201) throw new Error(JSON.stringify(r.data));
+const a = await api(`/api/bookings/${key}/accept`, { method: 'POST', token: jineen }); if (a.status !== 200) throw new Error(JSON.stringify(a.data));
+const owner = new pg.Client({ host: '/tmp', port: 5612, database: 'timeverse', user: 'postgres' }); await owner.connect();
+await owner.query('BEGIN'); await owner.query('SET LOCAL session_replication_role = replica');
+await owner.query(`UPDATE tv.bookings SET created_at = now() - interval '5 hours', start_at = now() - interval '90 minutes', end_at = now() - interval '60 minutes', acceptance_deadline = now() - interval '90 minutes' WHERE id = $1`, [key]);
+await owner.query('COMMIT'); await owner.end();
+console.log(key);
