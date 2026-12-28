@@ -82,7 +82,8 @@ async function ledgerMatchesBalances(users: string[]) {
 // Core functions that must never be reachable from the API, whatever teammates add later.
 const INTERNAL_FUNCTIONS = [
   "book", "act", "wish", "donate", "sweep", "post", "settle", "spent", "gate", "audit", "require",
-  "consume", "rotate", "revoke_sessions", "reclassify", "disable_user", "register_user",
+  // register_user is the one core function the API role may call (migration 044): the register route needs it.
+  "consume", "rotate", "revoke_sessions", "reclassify", "disable_user",
   "review", "chat", "inbox_for", "category_activity", "evidence_key", "stamp", "deny", "seal", "history",
 ];
 
@@ -129,7 +130,6 @@ test("direct table access and internal functions are denied", async () => {
     ["SELECT tv.gate($1)", [consumer]],
     ["SELECT tv.audit($1, 'X', 'users', $1)", [consumer]],
     ["SELECT tv.require(true, 'x')", []],
-    ["SELECT tv.register_user('a@b.co', 'h', 'f', 'l', 'UTC')", []],
   ] as const) {
     await denied(api.query(sql[0], [...sql[1]]), "42501");
   }

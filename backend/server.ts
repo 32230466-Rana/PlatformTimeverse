@@ -11,6 +11,7 @@ import profileRoutes from "./profile/profileRoutes.ts";
 import skillRoutes from "./skills/skillRoutes.ts";
 import categoryRoutes from "./categories/categoryRoutes.ts";
 import serviceRoutes from "./services/serviceRoutes.ts";
+import availabilityRoutes from "./availability/availabilityRoutes.ts";
 import { createTrustRouter } from "./trust/trustRoutes.ts";
 
 import {
@@ -55,6 +56,7 @@ app.use("/api", profileRoutes);
 app.use("/api", skillRoutes);
 app.use("/api", categoryRoutes);
 app.use("/api", serviceRoutes);
+app.use("/api", availabilityRoutes);
 app.use("/api", createTrustRouter(pool, authenticateToken));
 
 app.get("/api/test/protected", authenticateToken, (req, res) => {
