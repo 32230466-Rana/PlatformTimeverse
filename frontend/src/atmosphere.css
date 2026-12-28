@@ -1,0 +1,146 @@
+/* A fantasy-garden atmosphere across the entire Wish Tree page, not just its card.
+   Organic petal and leaf silhouettes plus actual luminous grains, not text glyphs. */
+.page-with-garden-atmosphere{position:relative;isolation:isolate}
+.garden-atmosphere{
+  position:absolute;inset:0;z-index:8;overflow:hidden;pointer-events:none;
+  mask-image:linear-gradient(90deg,transparent,#000 2%,#000 98%,transparent),
+             linear-gradient(180deg,transparent,#000 3%,#000 96%,transparent);
+  mask-composite:intersect;
+}
+.garden-air-track{
+  position:absolute;left:var(--air-x);top:0;width:var(--air-size);height:100%;opacity:0;
+  animation:garden-air-fall var(--air-duration) var(--air-delay) linear infinite;
+}
+.garden-air-particle{
+  display:block;position:absolute;top:0;left:0;width:var(--air-size);height:var(--air-size);
+  transform-origin:50% 50%;
+  animation:garden-air-flutter 5s var(--air-flutter-delay) ease-in-out infinite;
+}
+.air-petal .garden-air-particle{
+  height:calc(var(--air-size)*.68);border-radius:74% 24% 68% 30%;
+  background:radial-gradient(ellipse at 28% 23%,#fff1ee 0%,#fac4ce 34%,#e597ae 69%,#bf6b91 100%);
+  box-shadow:inset -1px -1px 3px #aa527c48,0 2px 4px #a15f7628;
+}
+.air-petal .garden-air-particle::after{
+  content:"";position:absolute;inset:13% 12% 20% 16%;border-radius:inherit;
+  background:linear-gradient(155deg,#fff8f3a0,transparent 60%);
+}
+.air-leaf .garden-air-particle{
+  height:calc(var(--air-size)*.62);border-radius:88% 0 85% 3%;
+  background:linear-gradient(132deg,#e6e8b9 0%,#b0c581 36%,#729c59 62%,#547a46 100%);
+  box-shadow:inset 0 1px 2px #f1edceaa,0 1px 3px #496c3430;
+}
+.air-leaf .garden-air-particle::after{
+  content:"";position:absolute;left:8%;top:48%;width:88%;height:1px;
+  background:linear-gradient(90deg,#e5ecc1b0,#577749a0);transform:rotate(-13deg);
+}
+.air-mote .garden-air-particle{
+  border-radius:50%;
+  background:radial-gradient(circle,#fffef2 0 25%,#ffe89c 45%,#d6a24b 80%);
+  box-shadow:0 0 2px 1px #e7b859a0,0 0 7px 2px #ffdc8bc0,0 0 15px 4px #efc37155;
+  animation:garden-mote-pulse 3.7s var(--air-flutter-delay) ease-in-out infinite;
+}
+.air-near.air-petal .garden-air-particle,.air-near.air-leaf .garden-air-particle{filter:blur(.35px)}
+.air-far{filter:blur(.6px)}
+.air-near.air-mote .garden-air-particle{box-shadow:0 0 6px 2px #ffeeac,0 0 18px 5px #d9a23b78}
+@keyframes garden-air-fall{
+  0%{transform:translate3d(0,1%,0);opacity:0}
+  12%{opacity:var(--air-alpha)}
+  29%{transform:translate3d(var(--air-drift),27%,0)}
+  55%{transform:translate3d(calc(var(--air-drift)*-.42),53%,0);opacity:var(--air-alpha)}
+  79%{transform:translate3d(var(--air-drift),76%,0)}
+  90%{opacity:0}
+  100%{transform:translate3d(calc(var(--air-drift)*-.55),95%,0);opacity:0}
+}
+@keyframes garden-air-flutter{
+  0%,100%{transform:perspective(100px) rotate(calc(var(--air-spin)*-.18)) rotateY(-28deg) scale(.92)}
+  35%{transform:perspective(100px) rotate(calc(var(--air-spin)*.6)) rotateY(46deg) scale(1)}
+  70%{transform:perspective(100px) rotate(var(--air-spin)) rotateY(-40deg) scale(.88)}
+}
+@keyframes garden-mote-pulse{
+  0%,100%{opacity:.45;transform:scale(.65)}
+  45%{opacity:1;transform:scale(1.13)}
+  75%{opacity:.72;transform:scale(.86)}
+}
+/* The donation burst uses glowing motes in place of star characters too. */
+.wish-celebration i{
+  width:var(--gift-mote-size,5px);height:var(--gift-mote-size,5px);border-radius:50%;
+  background:radial-gradient(circle,#fffdf1 10%,#ffe498 50%,#d6a24b 95%);
+  box-shadow:0 0 6px 2px #ffe5a9,0 0 14px 4px #e7b45885;
+}
+@media(max-width:650px){
+  .garden-air-track:nth-of-type(3n){display:none}
+  .garden-air-track{--air-drift:12px!important}
+  .air-near{opacity:.5}
+}
+@media(prefers-reduced-motion:reduce){
+  .garden-atmosphere{display:none}
+}
+
+/* Diagonal falling light trails: ivory core with champagne-gold glow.
+   Each trail is deliberately invisible before its path resets. */
+.garden-meteor{
+  position:absolute;top:0;left:var(--meteor-x);height:100%;width:var(--meteor-width);
+  opacity:0;pointer-events:none;--meteor-distance:clamp(130px,27vw,395px);
+  animation:garden-meteor-fall var(--meteor-duration) var(--meteor-delay) linear infinite;
+}
+.garden-meteor i{
+  position:absolute;top:0;left:0;display:block;
+  width:var(--meteor-width);height:var(--meteor-length);border-radius:100% 100% 5px 5px;
+  transform:rotate(24deg);transform-origin:50% 100%;
+  background:linear-gradient(180deg,transparent 0%,#e6b76a30 28%,#f1cb85c0 57%,#fff4d6 82%,#fffffa 100%);
+  filter:drop-shadow(0 0 2px #c8984185) drop-shadow(0 0 6px #ffdf95);
+}
+.garden-meteor i::after{
+  content:"";position:absolute;width:calc(var(--meteor-width) + 1px);height:7px;bottom:0;left:50%;
+  transform:translateX(-50%);border-radius:50%;
+  background:#fffff9;box-shadow:0 0 5px 1px #fff0b0,0 0 9px 2px #e0b0588a;
+}
+@keyframes garden-meteor-fall{
+  0%,7%{transform:translate3d(0,-8%,0);opacity:0}
+  15%{opacity:.7}
+  34%{opacity:.88}
+  49%{opacity:.66}
+  59%{transform:translate3d(calc(var(--meteor-distance)*-1),91%,0);opacity:0}
+  100%{transform:translate3d(calc(var(--meteor-distance)*-1),91%,0);opacity:0}
+}
+@media(max-width:650px){
+  .garden-air-track:nth-of-type(2n){display:none}
+  .garden-meteor:nth-of-type(2n){display:none}
+  .garden-meteor{--meteor-distance:clamp(70px,32vw,180px)}
+  .garden-meteor i{height:calc(var(--meteor-length)*.7);transform:rotate(15deg)}
+}
+
+/* Roaming butterflies belong to the entire garden, with independent, looping
+   flight paths. They never receive clicks and keep the original tree butterflies. */
+.garden-roaming-butterfly{
+  position:absolute;inset:0;opacity:.78;
+  animation:roam-garden var(--roam-duration) var(--roam-delay) ease-in-out infinite;
+}
+.roaming-wing-body{
+  position:absolute;left:0;top:0;width:30px;height:24px;display:block;
+  transform:scale(var(--roam-scale));filter:drop-shadow(0 2px 3px #a2768055);
+  animation:roam-turn 7s var(--roam-delay) ease-in-out infinite;
+}
+.roaming-wing-body .butterfly{display:block}
+.roaming-wing-body .wing{width:15px;height:23px}
+.roaming-1 .wing,.roaming-4 .wing{
+  background:radial-gradient(ellipse at 46% 30%,#fff3c9 0 11%,#f1d591 30%,#d6a052 68%,#9e6d3b 96%);
+  border-color:#ae7c43;
+}
+.roaming-2 .wing,.roaming-5 .wing{
+  background:radial-gradient(ellipse at 46% 30%,#f9d8f1 0 12%,#c6a5df 37%,#9270be 70%,#6b4f9c 96%);
+  border-color:#8f6aa7;
+}
+@keyframes roam-garden{
+  0%,100%{transform:translate3d(var(--roam-x),var(--roam-y),0)}
+  25%{transform:translate3d(calc(var(--roam-x) + var(--roam-dx)),calc(var(--roam-y) + var(--roam-dy)*.45),0)}
+  52%{transform:translate3d(calc(var(--roam-x) + var(--roam-dx)*.35),calc(var(--roam-y) + var(--roam-dy)),0)}
+  76%{transform:translate3d(calc(var(--roam-x) - var(--roam-dx)*.3),calc(var(--roam-y) + var(--roam-dy)*.25),0)}
+}
+@keyframes roam-turn{
+  0%,100%{transform:scale(var(--roam-scale)) rotate(-22deg)}
+  38%{transform:scale(var(--roam-scale)) rotate(25deg)}
+  72%{transform:scale(var(--roam-scale)) rotate(-41deg)}
+}
+@media(max-width:650px){.garden-roaming-butterfly:nth-last-of-type(2n){display:none}}

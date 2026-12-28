@@ -29,6 +29,7 @@ process.env.RATE_LIMIT_WISH_CREATE_PER_10MIN = "100000";
 // Imported after the environment is set: db.ts reads DATABASE_URL when it loads.
 const { default: bookingRoutes } = await import("../booking/bookingRoutes.ts");
 const { default: wishRoutes } = await import("../wish/wishRoutes.ts");
+const { default: availabilityRoutes } = await import("../availability/availabilityRoutes.ts");
 const { pool: appPool } = await import("../db.ts");
 const { errorMiddleware, notFoundMiddleware } = await import("../middleware/errorMiddleware.ts");
 
@@ -47,6 +48,7 @@ const app = express();
 app.use(express.json({ limit: "100kb" }));
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/wishes", wishRoutes);
+app.use("/api", availabilityRoutes);
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);
 const server = app.listen(0, "127.0.0.1");
